@@ -7,7 +7,7 @@ PRESENT_STATUSES = ["Present", "Work From Home", "Half Day"]
 
 # A Shift Type whose name contains one of these (case-insensitive) is counted as
 # Shift B / Night. Everything else (including attendance with no shift) is Shift A / Day.
-# Adjust to match their attendance patterns and your Shift Type names
+# Adjust to match their attendance patterns and inyour Shift Type names
 NIGHT_SHIFT_KEYWORDS = ("night", "shift b")
 
 
