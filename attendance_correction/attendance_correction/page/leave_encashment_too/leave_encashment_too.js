@@ -66,6 +66,8 @@ frappe.pages['leave-encashment-too'].on_page_load = function (wrapper) {
 				<td>${flt(e.total_leaves)}</td>
 				<td>${e.calculated || e.saved ? flt(e.days) : '-'}</td>
 				<td>${e.calculated || e.saved ? fmt(e.total) : '-'}</td>
+				<td>${fmt(e.advance)}</td>
+				<td>${fmt(e.remaining)}</td>
 				<td>${e.saved ? '<span class="indicator-pill green">Saved</span>' : '<span class="indicator-pill orange">Not saved</span>'}</td>
 			</tr>`).join('');
 		$body.html(`
@@ -75,7 +77,9 @@ frappe.pages['leave-encashment-too'].on_page_load = function (wrapper) {
 					<th>Employee ID</th><th>Employee Name</th><th>Department</th>
 					<th>Total Leaves</th>
 					<th>Remaining Encashment Days</th>
-					<th>Total</th><th>Status</th>
+					<th>Total</th>
+					<th>Advance</th><th>Remaining</th>
+					<th>Status</th>
 				</tr></thead>
 				<tbody>${rows}</tbody>
 			</table></div>`);

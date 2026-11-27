@@ -49,14 +49,20 @@ def get_employees(employees=None):
 				"days": 0,
 				"total": 0,
 				"saved": 0,
+				"advance": 0,
+				"remaining": 0,
 			},
 		)
 
 	if rows:
 		for emp in frappe.get_all(
-			"Employee", filters={"name": ["in", list(rows)]}, fields=["name", "department"]
+			"Employee",
+			filters={"name": ["in", list(rows)]},
+			fields=["name", "department", "custom_advance_amount", "custom_remaining_amount"],
 		):
 			rows[emp.name]["department"] = emp.department or ""
+			rows[emp.name]["advance"] = flt(emp.custom_advance_amount)
+			rows[emp.name]["remaining"] = flt(emp.custom_remaining_amount)
 
 	for e in frappe.get_all(
 		"Leave Encashment",
