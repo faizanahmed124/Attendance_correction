@@ -216,11 +216,11 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                     </td>
                     <td>
                         <input type="text" data-i="${i}" data-field="in_time" data-name="${row.name}"
-                            value="${row.in_time || ''}" class="form-control time-input">
+                            value="${row.in_time || ''}" class="form-control time-input" readonly tabindex="-1">
                     </td>
                     <td>
                         <input type="text" data-i="${i}" data-field="out_time" data-name="${row.name}"
-                            value="${row.out_time || ''}" class="form-control time-input">
+                            value="${row.out_time || ''}" class="form-control time-input" readonly tabindex="-1">
                     </td>
                 </tr>
             `;
@@ -477,7 +477,8 @@ $(`<style>
 
     /* Wider inputs for in/out time columns */
     .attendance-table-wrapper input.time-input {
-        background-color: #ffffff !important;
+        background-color: #f3f3f3 !important;
+        cursor: not-allowed !important;
         color: #000000 !important;
         border: 1px solid #ccc !important;
         width: 200px !important;

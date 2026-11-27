@@ -54,7 +54,7 @@ fixtures = [
 
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
-# doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+doctype_list_js = {"Employee Checkin": "public/js/employee_checkin_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -154,10 +154,25 @@ override_doctype_class = {
 _sync = "attendance_correction.attendance_correction.overrides.leave_encashment.sync_on_leave_change"
 
 # Draft Leave Encashments follow Leave Allocation / Leave Application changes
+_auto_create = "attendance_correction.attendance_correction.overrides.leave_encashment.auto_create_encashment"
+
 doc_events = {
-	"Leave Allocation": {"on_submit": _sync, "on_update_after_submit": _sync, "on_cancel": _sync},
+	"Leave Allocation": {
+		"on_submit": [_sync, _auto_create],
+		"on_update_after_submit": _sync,
+		"on_cancel": _sync,
+	},
 	"Leave Application": {"on_submit": _sync, "on_cancel": _sync},
+	"Employee Checkin": {
+		"after_insert": "attendance_correction.attendance_correction.overrides.attendance_duplication.on_checkin",
+		"on_update": "attendance_correction.attendance_correction.overrides.attendance_duplication.on_checkin",
+	},
+	"Attendance": {
+		"before_validate": "attendance_correction.attendance_correction.overrides.attendance_duplication.remove_absent_before_other_status"
+	},
 }
+
+after_migrate = "attendance_correction.attendance_correction.overrides.attendance_duplication.after_migrate"
 
 # doc_events = {
 # 	"*": {
@@ -169,6 +184,21 @@ doc_events = {
 
 # Scheduled Tasks
 # ---------------
+
+# Nightly check that draft Leave Encashment days / amounts match leave balances
+scheduler_events = {
+	"cron": {
+		"1 0 * * *": [
+			"attendance_correction.attendance_correction.overrides.leave_encashment_sync.reconcile_draft_encashments"
+		],
+		"*/15 * * * *": [
+			"attendance_correction.attendance_correction.overrides.attendance_duplication.process_open_sessions"
+		],
+		"5 0 * * *": [
+			"attendance_correction.attendance_correction.overrides.attendance_duplication.remove_duplicate_attendance"
+		],
+	}
+}
 
 # scheduler_events = {
 # 	"all": [

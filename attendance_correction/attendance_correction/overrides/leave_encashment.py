@@ -213,38 +213,73 @@ def create_encashments_from_allocations(employee=None, leave_type=None, encashme
 		fields=["name", "employee", "leave_type", "from_date", "to_date"],
 		order_by="from_date, name",
 	):
-		if not frappe.db.get_value("Leave Type", alloc.leave_type, "allow_encashment"):
-			skipped.append({"leave_allocation": alloc.name, "reason": "Leave Type is not encashable"})
-			continue
-
-		if frappe.db.exists(
-			"Leave Encashment",
-			{"leave_allocation": alloc.name, "docstatus": ["<", 2]},
-		):
-			skipped.append({"leave_allocation": alloc.name, "reason": "Leave Encashment already exists"})
-			continue
-
-		date = getdate(encashment_date) if encashment_date else getdate()
-		date = min(max(date, getdate(alloc.from_date)), getdate(alloc.to_date))
-
-		savepoint = "encash_" + alloc.name.replace("-", "_")
-		frappe.db.savepoint(savepoint)
-		try:
-			doc = frappe.get_doc(
-				{
-					"doctype": "Leave Encashment",
-					"employee": alloc.employee,
-					"leave_type": alloc.leave_type,
-					"encashment_date": date,
-					"pay_via_payment_entry": 1,
-				}
-			).insert()
-			created.append(doc.name)
-		except Exception as e:
-			frappe.db.rollback(save_point=savepoint)
-			skipped.append({"leave_allocation": alloc.name, "reason": frappe.utils.strip_html(str(e))})
+		name, reason = _create_encashment_for_allocation(alloc, encashment_date)
+		if name:
+			created.append(name)
+		else:
+			skipped.append({"leave_allocation": alloc.name, "reason": reason})
 
 	return {"created": created, "skipped": skipped}
+
+
+def _create_encashment_for_allocation(alloc, encashment_date=None):
+	"""Insert one draft Leave Encashment for a submitted Leave Allocation (dict-like with name,
+	employee, leave_type, from_date, to_date). Returns (encashment_name, None) or (None, reason).
+	Never raises: a failure is rolled back to a savepoint so the caller's transaction is intact."""
+	if not frappe.db.get_value("Leave Type", alloc.leave_type, "allow_encashment"):
+		return None, "Leave Type is not encashable"
+
+	if frappe.db.exists("Leave Encashment", {"leave_allocation": alloc.name, "docstatus": ["<", 2]}):
+		return None, "Leave Encashment already exists"
+
+	date = getdate(encashment_date) if encashment_date else getdate()
+	date = min(max(date, getdate(alloc.from_date)), getdate(alloc.to_date))
+
+	savepoint = "encash_" + alloc.name.replace("-", "_")
+	frappe.db.savepoint(savepoint)
+	try:
+		doc = frappe.get_doc(
+			{
+				"doctype": "Leave Encashment",
+				"employee": alloc.employee,
+				"leave_type": alloc.leave_type,
+				"encashment_date": date,
+				"pay_via_payment_entry": 1,
+			}
+		)
+		doc.flags.ignore_permissions = True
+		doc.insert()
+		return doc.name, None
+	except Exception as e:
+		frappe.db.rollback(save_point=savepoint)
+		return None, frappe.utils.strip_html(str(e))
+
+
+def auto_create_encashment(doc, method=None):
+	"""doc_events handler (Leave Allocation on_submit): every submitted allocation of an encashable
+	Leave Type gets its draft Leave Encashment automatically. A failure never blocks the allocation;
+	it is written to the Error Log and the encashment can be created later with
+	create_encashments_from_allocations."""
+	if doc.docstatus != 1:
+		return
+
+	name, reason = _create_encashment_for_allocation(doc)
+	if name:
+		frappe.msgprint(
+			_("Leave Encashment {0} created").format(frappe.utils.get_link_to_form("Leave Encashment", name)),
+			alert=True,
+			indicator="green",
+		)
+	elif reason not in ("Leave Type is not encashable", "Leave Encashment already exists"):
+		frappe.log_error(
+			title=f"Auto Leave Encashment failed for {doc.name}",
+			message=f"Employee {doc.employee}, {doc.leave_type}: {reason}",
+		)
+		frappe.msgprint(
+			_("Leave Encashment could not be auto-created for {0}: {1}").format(doc.name, reason),
+			indicator="orange",
+			alert=True,
+		)
 
 
 def refresh_draft_encashments(employee, leave_type=None):
