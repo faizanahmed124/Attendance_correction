@@ -259,11 +259,9 @@ def _round_out_time(out_time):
 
 def _round_in_time(raw, shift=None, employee=None):
 	"""In time = shift start while the punch is at or before shift start + grace period (early
-	or on time); a punch after the grace period is late and keeps its real time. No shift, or a
-	holiday (no shift to round to) -> the generic :30 rule."""
+	or on time); a punch after the grace period is late and keeps its real time. No shift ->
+	the generic :30 rule."""
 	raw = get_datetime(raw)
-	if employee and _is_holiday(employee, raw.date()):
-		return _round_time(raw)
 	shift = shift or (employee and frappe.db.get_value("Employee", employee, "default_shift"))
 	info = shift and frappe.db.get_value(
 		"Shift Type", shift, ["start_time", "late_entry_grace_period"], as_dict=True
@@ -322,7 +320,9 @@ def _reconcile(employee, session, cfg, now, start_dates=()):
 		# a session spanning several dates: the dates in between were worked too
 		day = add_to_date(date, days=1)
 		while day < outs[-1].time.date():
-			if day not in start_dates and not any(r.status == "On Leave" for r in _existing(employee, day)):
+			if day not in start_dates and not any(
+				r.status in ("On Leave", "Holiday") for r in _existing(employee, day)
+			):
 				upsert_attendance(
 					employee,
 					day,
@@ -423,7 +423,7 @@ def _report(employee, date, row, values, action):
 			"date": str(date),
 			"action": action,
 			"old": row and f"{row.status} wh={flt(row.working_hours, 2)} in={row.get('in_time')} ot={row.get('custom_overtime')}",
-			"new": f"{values['status']} wh={flt(values['working_hours'], 2)} in={values.get('in_time')} out={values.get('out_time')}",
+			"new": f"{values['status']} wh={flt(values['working_hours'], 2)} in={values.get('in_time')} out={values.get('out_time')} ot={_overtime_hours(values, employee, date)}",
 		}
 	)
 
