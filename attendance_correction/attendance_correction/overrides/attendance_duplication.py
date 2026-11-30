@@ -568,3 +568,51 @@ def _unlinked_count(from_date, to_date, employees):
 			"attendance": ("is", "not set"),
 		},
 	)
+
+
+def unlinked_report(from_date, to_date, employee=None, fix=0):
+	"""List Employee Checkins in the range that have no attendance, with the reason.
+
+	bench --site <site> execute attendance_correction.attendance_correction.overrides.\\
+	    attendance_duplication.unlinked_report --kwargs "{'from_date': '2026-11-01', 'to_date': '2026-11-30'}"
+
+	fix=1 links the ones whose employee has exactly one live attendance on the punch's date
+	(or, for an OUT after midnight, on the previous date).
+	"""
+	filters = {"employee": employee} if employee else {}
+	employees = frappe.get_all("Extended Hours Employee", filters, pluck="employee")
+	logs = frappe.get_all(
+		"Employee Checkin",
+		filters={
+			"employee": ("in", employees or [""]),
+			"time": ("between", [from_date, f"{to_date} 23:59:59"]),
+			"attendance": ("is", "not set"),
+		},
+		fields=["name", "employee", "log_type", "time"],
+		order_by="employee, time",
+	)
+	counts = {}
+	for log in logs:
+		day = log.time.date()
+		same = _existing(log.employee, day)
+		prev = _existing(log.employee, add_days(day, -1)) if log.log_type == "OUT" else []
+		later = frappe.db.exists(
+			"Employee Checkin",
+			{"employee": log.employee, "time": (">", log.time), "log_type": "OUT"},
+		)
+		if log.log_type == "IN" and not later:
+			reason = "open session (no OUT yet)"
+		elif log.log_type == "OUT" and not prev and not same:
+			reason = "OUT with no attendance on that or previous date"
+		elif len(same) == 1 or (log.log_type == "OUT" and len(prev) == 1):
+			reason = "attendance exists but punch not linked"
+			if int(fix):
+				row = same[0] if len(same) == 1 else prev[0]
+				_link_logs(row.name, [log.name])
+		else:
+			reason = "other"
+		counts[reason] = counts.get(reason, 0) + 1
+		print(f"{log.employee} {log.time} {log.log_type}: {reason}")
+	if int(fix):
+		frappe.db.commit()  # nosemgrep
+	print("\n" + "\n".join(f"{n:5d}  {r}" for r, n in sorted(counts.items())) + f"\n{len(logs)} unlinked in total")
