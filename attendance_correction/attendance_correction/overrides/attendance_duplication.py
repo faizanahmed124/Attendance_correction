@@ -175,12 +175,16 @@ def sync_employee(employee, now=None, force=False, date_range=None):
 		return
 	now = get_datetime(now) if now else now_datetime()
 
+	since = (
+		add_days(getdate(date_range[0]), -1) if date_range else add_to_date(now, days=-LOOKBACK_DAYS)
+	)
+
 	# serialise concurrent punches / scheduler runs for one employee
 	frappe.db.get_value("Employee", employee, "name", for_update=True)
 
 	logs = frappe.get_all(
 		"Employee Checkin",
-		filters={"employee": employee, "time": (">=", add_to_date(now, days=-LOOKBACK_DAYS))},
+		filters={"employee": employee, "time": (">=", since)},
 		fields=["name", "log_type", "time", "skip_auto_attendance", "attendance", "shift"],
 		order_by="time asc",
 	)
@@ -531,7 +535,8 @@ def correct_range(from_date, to_date, employee=None, dry_run=1, force=0):
 	employees = frappe.get_all("Extended Hours Employee", filters, pluck="employee")
 	# sessions are scanned up to the end of the month plus a day, so a late check out is seen
 	now = add_days(getdate(to_date), 2)
-	for emp in employees:
+	for i, emp in enumerate(employees, 1):
+		print(f"[{i}/{len(employees)}] {emp}", flush=True)
 		try:
 			sync_employee(emp, now=get_datetime(now), force=True, date_range=(from_date, to_date))
 			if not dry_run:
