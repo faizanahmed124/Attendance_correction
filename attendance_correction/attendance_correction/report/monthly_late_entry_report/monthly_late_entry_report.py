@@ -99,7 +99,7 @@ def execute(filters=None):
                     "department": short_dept(e.department),
                     "designation": e.designation,
                     "late_count": len(late_days),
-                    "late_dates": ", ".join(d.strftime("%d") for d, _, _ in late_days),
+                    "late_dates": ", ".join(f"{d.strftime('%d')} ({m} min)" for d, _, m in late_days),
                     "total_late": f"{total // 60}:{total % 60:02d}",
                 }
             )
@@ -122,6 +122,6 @@ def get_columns():
         {"label": "Department", "fieldname": "department", "fieldtype": "Data", "width": 160},
         {"label": "Designation", "fieldname": "designation", "fieldtype": "Data", "width": 150},
         {"label": "Late Days", "fieldname": "late_count", "fieldtype": "Int", "width": 90},
-        {"label": "Late Dates", "fieldname": "late_dates", "fieldtype": "Data", "width": 260},
+        {"label": "Late Dates (minutes)", "fieldname": "late_dates", "fieldtype": "Data", "width": 360},
         {"label": "Total Late (h:mm)", "fieldname": "total_late", "fieldtype": "Data", "width": 130},
     ]
