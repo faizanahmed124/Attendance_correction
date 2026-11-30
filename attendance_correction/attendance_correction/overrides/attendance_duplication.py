@@ -17,7 +17,7 @@ and a before_validate hook enforce the same rule for records created elsewhere.
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
-from frappe.utils import add_to_date, flt, get_datetime, getdate, now_datetime
+from frappe.utils import add_to_date, add_days, flt, get_datetime, getdate, now_datetime
 
 NOTE_FIELD = "custom_checkout_status"
 WAITING = "Waiting for check out"
@@ -27,7 +27,9 @@ MULTI_DAY = "Checked in since {0}"
 # their punches are linked to an attendance, so this stays cheap on the 15 minute job.
 LOOKBACK_DAYS = 365
 RECHECK_DAYS = 2
+EXPIRY_GRACE_DAYS = 7
 # Higher wins when pre-existing duplicates are collapsed.
+SIGNATURE_FIELD = "custom_auto_signature"
 STATUS_RANK = {"Present": 5, "Work From Home": 4, "On Leave": 4, "Half Day": 3, "Absent": 1}
 
 
@@ -48,6 +50,23 @@ def after_migrate():
 		},
 		ignore_validate=True,
 	)
+	create_custom_fields(
+		{
+			"Attendance": [
+				{
+					"fieldname": SIGNATURE_FIELD,
+					"fieldtype": "Data",
+					"label": "Auto Signature",
+					"insert_after": NOTE_FIELD,
+					"read_only": 1,
+					"hidden": 1,
+					"no_copy": 0,
+					"allow_on_submit": 1,
+				}
+			]
+		},
+		ignore_validate=True,
+	)
 
 
 # ---------------------------------------------------------------- configuration
@@ -56,9 +75,12 @@ def after_migrate():
 def get_config(employee, date=None):
 	"""Config for an enabled employee. With `date`, only if it falls inside From Date..To Date
 	(an empty bound is open-ended)."""
+	filters = {"employee": employee}
+	if not frappe.flags.get("extended_ignore_enabled"):
+		filters["enabled"] = 1
 	cfg = frappe.db.get_value(
 		"Extended Hours Employee",
-		{"employee": employee, "enabled": 1},
+		filters,
 		["absent_after_hours", "from_date", "to_date"],
 		as_dict=True,
 	)
@@ -99,10 +121,31 @@ def process_open_sessions():
 	for employee in frappe.get_all("Extended Hours Employee", {"enabled": 1}, pluck="employee"):
 		try:
 			sync_employee(employee)
+			_disable_if_expired(employee)
 			frappe.db.commit()  # nosemgrep
 		except Exception:
 			frappe.db.rollback()
 			frappe.log_error(title=f"Extended hours attendance sync failed: {employee}")
+
+
+def _disable_if_expired(employee):
+	"""Switch the config off once To Date has passed. The last sync above has already run, so
+	the final sessions are written. An employee still checked in (open session) stays enabled
+	for up to EXPIRY_GRACE_DAYS so the late check out is still processed."""
+	cfg = frappe.db.get_value(
+		"Extended Hours Employee",
+		{"employee": employee, "enabled": 1},
+		["name", "to_date"],
+		as_dict=True,
+	)
+	if not cfg or not cfg.to_date or getdate(cfg.to_date) >= getdate():
+		return
+	last = frappe.db.get_value(
+		"Employee Checkin", {"employee": employee}, "log_type", order_by="time desc"
+	)
+	still_open = last == "IN" and getdate(cfg.to_date) >= add_days(getdate(), -EXPIRY_GRACE_DAYS)
+	if not still_open:
+		frappe.db.set_value("Extended Hours Employee", cfg.name, "enabled", 0)
 
 
 def remove_duplicate_attendance():
@@ -124,7 +167,9 @@ def remove_duplicate_attendance():
 # ---------------------------------------------------------------- core
 
 
-def sync_employee(employee, now=None):
+def sync_employee(employee, now=None, force=False, date_range=None):
+	"""`force` re-processes settled sessions and overwrites manual edits (month correction);
+	`date_range` = (from, to) limits it to sessions that started in that range."""
 	cfg = get_config(employee)
 	if not cfg:
 		return
@@ -136,20 +181,22 @@ def sync_employee(employee, now=None):
 	logs = frappe.get_all(
 		"Employee Checkin",
 		filters={"employee": employee, "time": (">=", add_to_date(now, days=-LOOKBACK_DAYS))},
-		fields=["name", "log_type", "time", "skip_auto_attendance", "attendance"],
+		fields=["name", "log_type", "time", "skip_auto_attendance", "attendance", "shift"],
 		order_by="time asc",
 	)
 	# HRMS's hourly auto attendance would otherwise grab these punches and write its own
 	# Absent (an IN with no OUT yet) / wrong Present, fighting this module
 	for log in logs:
-		if not log.skip_auto_attendance:
+		if not log.skip_auto_attendance and not _dry_run():
 			frappe.db.set_value("Employee Checkin", log.name, "skip_auto_attendance", 1, update_modified=False)
 	sessions = _sessions(logs)
 	start_dates = {s["start"].date() for s in sessions}
 	for session in sessions:
 		if not get_config(employee, session["start"]):
 			continue  # session date outside From Date..To Date
-		if _settled(session, now):
+		if date_range and not (getdate(date_range[0]) <= session["start"].date() <= getdate(date_range[1])):
+			continue
+		if not force and _settled(session, now):
 			continue
 		_reconcile(employee, session, cfg, now, start_dates)
 
@@ -206,15 +253,42 @@ def _round_out_time(out_time):
 	return _round_time(out_time)
 
 
-def _round_in_time(in_time):
-	"""In time (shift start): same rule as _round_time (09:20 -> 09:00; 09:30 and later kept)."""
-	return _round_time(in_time)
+def _round_in_time(raw, shift=None, employee=None):
+	"""In time = shift start while the punch is at or before shift start + grace period (early
+	or on time); a punch after the grace period is late and keeps its real time. No shift, or a
+	holiday (no shift to round to) -> the generic :30 rule."""
+	raw = get_datetime(raw)
+	if employee and _is_holiday(employee, raw.date()):
+		return _round_time(raw)
+	shift = shift or (employee and frappe.db.get_value("Employee", employee, "default_shift"))
+	info = shift and frappe.db.get_value(
+		"Shift Type", shift, ["start_time", "late_entry_grace_period"], as_dict=True
+	)
+	if not info or info.start_time is None:
+		return _round_time(raw)
+	shift_start = get_datetime(f"{raw.date()} {info.start_time}")
+	grace = add_to_date(shift_start, minutes=int(info.late_entry_grace_period or 0))
+	if add_to_date(shift_start, hours=-12) <= raw <= grace:
+		return shift_start
+	return raw.replace(microsecond=0)
+
+
+def _is_holiday(employee, date):
+	holiday_list = frappe.db.get_value("Employee", employee, "holiday_list")
+	return bool(
+		holiday_list
+		and frappe.db.exists("Holiday", {"parent": holiday_list, "holiday_date": getdate(date)})
+	)
+
+
+def _dry_run():
+	return bool(frappe.flags.get("extended_dry_run"))
 
 
 def _reconcile(employee, session, cfg, now, start_dates=()):
 	raw_start = session["start"]  # real first IN punch: used for session date / elapsed checks
 	date = raw_start.date()
-	start = _round_in_time(raw_start)  # stored in_time and used for working hours
+	start = _round_in_time(raw_start, session["logs"][0].shift, employee)  # stored in_time, used for working hours
 	outs = [l for l in session["logs"] if l.log_type == "OUT" and l.time > raw_start]
 	log_names = [l.name for l in session["logs"]]
 
@@ -228,7 +302,7 @@ def _reconcile(employee, session, cfg, now, start_dates=()):
 			# still within the normal shift: nothing to mark, and an Absent made by another
 			# job (HRMS auto attendance, "absent if no check in") for this date is wrong
 			for row in _existing(employee, date):
-				if row.status == "Absent":
+				if row.status == "Absent" and not _dry_run():
 					_remove(row)
 			return
 		values = {
@@ -266,9 +340,23 @@ def upsert_attendance(employee, date, values, log_names=()):
 	if any(r.status == "On Leave" for r in existing) and values["status"] == "Absent":
 		return  # an approved leave outranks an automatic Absent
 
+	if len(existing) == 1 and _is_manual_edit(existing[0]) and not frappe.flags.get("extended_force"):
+		# someone changed this record by hand: keep it, only make sure the punches are linked
+		if not _dry_run():
+			_link_logs(existing[0].name, log_names)
+		return
+
 	if len(existing) == 1 and _matches(existing[0], values):
-		_apply_overtime(existing[0].name, values)
+		if _dry_run():
+			_report(employee, date, existing[0], values, "ok")
+			return
+		_apply_overtime(existing[0].name, values, employee, date)
 		_link_logs(existing[0].name, log_names)
+		_stamp(existing[0].name)
+		return
+
+	if _dry_run():
+		_report(employee, date, existing[0] if existing else None, values, "change")
 		return
 
 	for row in existing:
@@ -286,22 +374,78 @@ def upsert_attendance(employee, date, values, log_names=()):
 	doc.flags.ignore_permissions = True
 	doc.insert()
 	doc.submit()
-	_apply_overtime(doc.name, values)
+	_apply_overtime(doc.name, values, employee, date)
 	_link_logs(doc.name, log_names)
+	_stamp(doc.name)
 
 
-def _overtime_hours(values):
-	"""Hours beyond the 8 hour standard, rounded down to 15 minutes. Extended hours employees
-	always get this, regardless of the employee's "Allow Overtime" flag."""
+def _signature(name):
+	row = frappe.db.get_value(
+		"Attendance",
+		name,
+		["status", "working_hours", "in_time", "out_time", "custom_overtime"],
+		as_dict=True,
+	)
+	if not row:
+		return ""
+	return "|".join(
+		[
+			row.status or "",
+			f"{flt(row.working_hours):.2f}",
+			str(row.in_time or ""),
+			str(row.out_time or ""),
+			f"{flt(row.custom_overtime):.2f}",
+		]
+	)
+
+
+def _stamp(name):
+	"""Remember what this module wrote, so a later hand edit can be told apart from it."""
+	if frappe.get_meta("Attendance").has_field(SIGNATURE_FIELD):
+		frappe.db.set_value("Attendance", name, SIGNATURE_FIELD, _signature(name), update_modified=False)
+
+
+def _is_manual_edit(row):
+	"""True when the stored values no longer match the signature stamped at write time.
+	Records without a signature (written before this existed) count as automatic."""
+	sig = row.get(SIGNATURE_FIELD)
+	return bool(sig) and sig != _signature(row.name)
+
+
+def _report(employee, date, row, values, action):
+	frappe.flags.setdefault("extended_report", []).append(
+		{
+			"employee": employee,
+			"date": str(date),
+			"action": action,
+			"old": row and f"{row.status} wh={flt(row.working_hours, 2)} in={row.get('in_time')} ot={row.get('custom_overtime')}",
+			"new": f"{values['status']} wh={flt(values['working_hours'], 2)} in={values.get('in_time')} out={values.get('out_time')}",
+		}
+	)
+
+
+def _overtime_hours(values, employee=None, date=None):
+	"""Extended hours employees always get overtime, regardless of the "Allow Overtime" flag.
+	* permanent employee working on a holiday: every worked hour is overtime (15 min rounding)
+	* otherwise: hours beyond the 8 hour standard, rounded down to 15 minutes."""
 	if values["status"] != "Present":
 		return 0.0
-	extra_minutes = int((flt(values["working_hours"]) - STANDARD_HOURS) * 60)
+	hours = flt(values["working_hours"])
+	if employee and date and _is_holiday(employee, date):
+		emp_type = frappe.db.get_value("Employee", employee, "employment_type")
+		if (emp_type or "").lower() == "permanent":
+			return 15 * round(int(hours * 60) / 15) / 60
+	extra_minutes = int((hours - STANDARD_HOURS) * 60)
 	return max(extra_minutes // 15 * 15, 0) / 60
 
 
-def _apply_overtime(name, values):
+def _apply_overtime(name, values, employee=None, date=None):
 	frappe.db.set_value(
-		"Attendance", name, "custom_overtime", _overtime_hours(values), update_modified=False
+		"Attendance",
+		name,
+		"custom_overtime",
+		_overtime_hours(values, employee, date),
+		update_modified=False,
 	)
 
 
@@ -320,8 +464,13 @@ def _matches(row, values):
 		row.docstatus == 1
 		and row.status == _expected_status(row.employee, values)
 		and flt(row.working_hours, 2) == flt(values["working_hours"], 2)
+		and _same_time(row.get("in_time"), values.get("in_time"))
 		and (row.get(NOTE_FIELD) or "") == values[NOTE_FIELD]
 	)
+
+
+def _same_time(a, b):
+	return (get_datetime(a) if a else None) == (get_datetime(b) if b else None)
 
 
 def _link_logs(attendance, log_names):
@@ -330,9 +479,12 @@ def _link_logs(attendance, log_names):
 
 
 def _fields():
-	fields = ["name", "employee", "attendance_date", "status", "docstatus", "working_hours", "modified"]
+	fields = [
+		"name", "employee", "attendance_date", "status", "docstatus", "working_hours", "modified",
+		"in_time", "out_time", "custom_overtime",
+	]
 	meta = frappe.get_meta("Attendance")
-	return fields + ([NOTE_FIELD] if meta.has_field(NOTE_FIELD) else [])
+	return fields + [f for f in (NOTE_FIELD, SIGNATURE_FIELD) if meta.has_field(f)]
 
 
 def _existing(employee, date):
@@ -355,3 +507,59 @@ def _remove(row):
 		frappe.get_doc("Attendance", row.name).cancel()
 	frappe.db.set_value("Employee Checkin", {"attendance": row.name}, "attendance", None, update_modified=False)
 	frappe.delete_doc("Attendance", row.name, force=True, ignore_permissions=True)
+
+
+# ---------------------------------------------------------------- month correction
+
+
+def correct_range(from_date, to_date, employee=None, dry_run=1, force=0):
+	"""Re-run the attendance rules (in time rounding, holiday overtime, checkin links) for
+	sessions that started between from_date and to_date.
+
+	bench --site <site> execute attendance_correction.attendance_correction.overrides.\
+	    attendance_duplication.correct_range --kwargs "{'from_date': '2026-11-01', 'to_date': '2026-11-30'}"
+
+	dry_run=1 (default) only prints what would change; pass dry_run=0 to write.
+	force=1 also overwrites records that were edited by hand.
+	"""
+	dry_run, force = int(dry_run), int(force)
+	frappe.flags.extended_ignore_enabled = True
+	frappe.flags.extended_dry_run = bool(dry_run)
+	frappe.flags.extended_force = bool(force)
+	frappe.flags.extended_report = []
+	filters = {"employee": employee} if employee else {}
+	employees = frappe.get_all("Extended Hours Employee", filters, pluck="employee")
+	# sessions are scanned up to the end of the month plus a day, so a late check out is seen
+	now = add_days(getdate(to_date), 2)
+	for emp in employees:
+		try:
+			sync_employee(emp, now=get_datetime(now), force=True, date_range=(from_date, to_date))
+			if not dry_run:
+				frappe.db.commit()  # nosemgrep
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title=f"Extended hours correction failed: {emp}")
+			print(f"FAILED {emp} (see Error Log)")
+	report = frappe.flags.extended_report
+	changes = [r for r in report if r["action"] == "change"]
+	for r in changes:
+		print(f"{r['employee']} {r['date']}\n   old: {r['old']}\n   new: {r['new']}")
+	print(
+		f"\n{'DRY RUN - nothing written' if dry_run else 'WRITTEN'}: "
+		f"{len(changes)} to change, {len(report) - len(changes)} already correct"
+	)
+	if not dry_run:
+		print(f"Unlinked check-ins left in range: {_unlinked_count(from_date, to_date, employees)}")
+
+
+def _unlinked_count(from_date, to_date, employees):
+	if not employees:
+		return 0
+	return frappe.db.count(
+		"Employee Checkin",
+		{
+			"employee": ("in", employees),
+			"time": ("between", [from_date, f"{to_date} 23:59:59"]),
+			"attendance": ("is", "not set"),
+		},
+	)
