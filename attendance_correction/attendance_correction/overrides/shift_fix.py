@@ -61,7 +61,7 @@ def _employees_for(day, shift=None):
 	)
 
 
-def _fix_day(day, shift, dry_run, counts, extended, quiet=False):
+def _fix_day(day, shift, dry_run, counts, extended, quiet=False, strict=False):
 	from hrms.hr.doctype.employee_checkin.employee_checkin import mark_attendance_and_link_log
 
 	def note(emp, text, key):
@@ -81,6 +81,9 @@ def _fix_day(day, shift, dry_run, counts, extended, quiet=False):
 				filters={"employee": emp, "attendance_date": day, "docstatus": ["<", 2]},
 				fields=["name", "status", "working_hours", "leave_application", "attendance_request"],
 			)
+			if strict and (not existing or any(a.status != "Absent" for a in existing)):
+				counts["not_absent"] = counts.get("not_absent", 0) + 1
+				continue
 			if any(a.status in ("Present", "Half Day", "Work From Home") and (a.working_hours or 0) > 0 for a in existing):
 				counts["theek"] = counts.get("theek", 0) + 1
 				continue
@@ -91,6 +94,9 @@ def _fix_day(day, shift, dry_run, counts, extended, quiet=False):
 			# logs flagged skip_auto_attendance are included on purpose: HRMS flagged them
 			# ("attendance already marked") because a wrong Absent got there first
 			logs = _logs_for(emp, day)
+			if strict and not any(l.skip_auto_attendance for l in logs):
+				counts["no_skip_flag"] = counts.get("no_skip_flag", 0) + 1
+				continue
 			emp_shift = shift or next((l.shift for l in logs if l.shift), None)
 			if len(logs) < 2:
 				note(emp, f"{len(logs)} punch, check-out nahi, chhor diya", "no_out")
@@ -150,6 +156,30 @@ def run_range(from_date, to_date, shift=None, dry_run=1):
 	print(f"\n{'DRY RUN' if dry_run else 'FIX'} {shift or 'all shifts'} {day} to {end}\n")
 	while day <= end:
 		_fix_day(day, shift, dry_run, counts, extended)
+		day = add_days(day, 1)
+	print("\nKhulasa:", ", ".join(f"{k}={v}" for k, v in counts.items()))
+	if dry_run:
+		print("Ye sirf dry run tha, kuch nahi badla.")
+	return counts
+
+
+def fix_skipped_absent(from_date, to_date, dry_run=1):
+	"""Sirf wo attendance jo Absent hain AND jin ke checkins par skip_auto_attendance laga hai.
+
+	Present / Half Day / On Leave / koi bhi aur status (manual edit wali) ko nahi chheda jata.
+	Check-in aur check-out dono hon aur HRMS ke hisaab se Present/Half Day bane to Absent hata kar
+	dobara mark hoti hai (checkins link ho jate hain).
+
+	  bench --site atshr.com execute attendance_correction.attendance_correction.overrides.shift_fix.fix_skipped_absent \
+	    --kwargs "{'from_date': '2026-11-21', 'to_date': '2026-11-30', 'dry_run': 1}"
+	"""
+	dry_run = int(dry_run)
+	extended = set(frappe.get_all("Extended Hours Employee", pluck="employee"))
+	counts = {}
+	day, end = getdate(from_date), getdate(to_date)
+	print(f"\n{'DRY RUN' if dry_run else 'FIX'} skipped-Absent {day} to {end}\n")
+	while day <= end:
+		_fix_day(day, None, dry_run, counts, extended, strict=True)
 		day = add_days(day, 1)
 	print("\nKhulasa:", ", ".join(f"{k}={v}" for k, v in counts.items()))
 	if dry_run:
