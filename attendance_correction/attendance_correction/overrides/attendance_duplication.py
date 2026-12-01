@@ -191,7 +191,7 @@ def sync_employee(employee, now=None, force=False, date_range=None):
 	# HRMS's hourly auto attendance would otherwise grab these punches and write its own
 	# Absent (an IN with no OUT yet) / wrong Present, fighting this module
 	for log in logs:
-		if not log.skip_auto_attendance and not _dry_run():
+		if not log.skip_auto_attendance and not _dry_run() and _in_window(cfg, log.time):
 			frappe.db.set_value("Employee Checkin", log.name, "skip_auto_attendance", 1, update_modified=False)
 	sessions = _sessions(logs)
 	start_dates = {s["start"].date() for s in sessions}
@@ -203,6 +203,20 @@ def sync_employee(employee, now=None, force=False, date_range=None):
 		if not force and _settled(session, now):
 			continue
 		_reconcile(employee, session, cfg, now, start_dates)
+
+
+def _in_window(cfg, when):
+	"""Only punches inside From Date..To Date (+1 day for a night shift's check out) are flagged
+	skip_auto_attendance; outside it HRMS must mark attendance as usual."""
+	day = getdate(when)
+	if cfg.from_date and day < getdate(cfg.from_date):
+		return False
+	return not (cfg.to_date and day > add_days(getdate(cfg.to_date), 1))
+
+
+def is_active_for(employee, date):
+	"""True when the extended hours module is handling this employee on this date."""
+	return bool(get_config(employee, date))
 
 
 def _settled(session, now):

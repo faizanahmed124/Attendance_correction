@@ -6,6 +6,8 @@ Dry run pehle: kuch nahi badalta, sirf list dikhata hai.
 import frappe
 from frappe.utils import add_days, getdate
 
+from attendance_correction.attendance_correction.overrides.attendance_duplication import is_active_for
+
 CHECKIN_FIELDS = [
     "name", "employee", "log_type", "time", "shift", "shift_start", "shift_end",
     "shift_actual_start", "shift_actual_end", "device_id", "attendance", "skip_auto_attendance",
@@ -72,7 +74,7 @@ def _fix_day(day, shift, dry_run, counts, extended, quiet=False, strict=False):
 
 	for emp in _employees_for(day, shift):
 		try:
-			if emp in extended:
+			if emp in extended and is_active_for(emp, day):
 				note(emp, "Extended Hours Employee, alag module (correct_range)", "extended")
 				continue
 
