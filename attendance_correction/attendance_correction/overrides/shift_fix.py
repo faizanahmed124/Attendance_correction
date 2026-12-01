@@ -63,7 +63,7 @@ def _employees_for(day, shift=None):
 	)
 
 
-def _fix_day(day, shift, dry_run, counts, extended, quiet=False, strict=False):
+def _fix_day(day, shift, dry_run, counts, extended, quiet=False, strict=False, include_missing=False):
 	from hrms.hr.doctype.employee_checkin.employee_checkin import mark_attendance_and_link_log
 
 	def note(emp, text, key):
@@ -83,7 +83,7 @@ def _fix_day(day, shift, dry_run, counts, extended, quiet=False, strict=False):
 				filters={"employee": emp, "attendance_date": day, "docstatus": ["<", 2]},
 				fields=["name", "status", "working_hours", "leave_application", "attendance_request"],
 			)
-			if strict and (not existing or any(a.status != "Absent" for a in existing)):
+			if strict and ((not existing and not include_missing) or any(a.status != "Absent" for a in existing)):
 				counts["not_absent"] = counts.get("not_absent", 0) + 1
 				continue
 			if any(a.status in ("Present", "Half Day", "Work From Home") and (a.working_hours or 0) > 0 for a in existing):
@@ -165,10 +165,11 @@ def run_range(from_date, to_date, shift=None, dry_run=1):
 	return counts
 
 
-def fix_skipped_absent(from_date, to_date, dry_run=1):
+def fix_skipped_absent(from_date, to_date, dry_run=1, include_missing=0):
 	"""Sirf wo attendance jo Absent hain AND jin ke checkins par skip_auto_attendance laga hai.
 
 	Present / Half Day / On Leave / koi bhi aur status (manual edit wali) ko nahi chheda jata.
+	include_missing=1 par jin ki attendance bani hi nahi (skip flag + IN/OUT hain) wo bhi ban jati hain.
 	Check-in aur check-out dono hon aur HRMS ke hisaab se Present/Half Day bane to Absent hata kar
 	dobara mark hoti hai (checkins link ho jate hain).
 
@@ -181,7 +182,7 @@ def fix_skipped_absent(from_date, to_date, dry_run=1):
 	day, end = getdate(from_date), getdate(to_date)
 	print(f"\n{'DRY RUN' if dry_run else 'FIX'} skipped-Absent {day} to {end}\n")
 	while day <= end:
-		_fix_day(day, None, dry_run, counts, extended, strict=True)
+		_fix_day(day, None, dry_run, counts, extended, strict=True, include_missing=bool(int(include_missing)))
 		day = add_days(day, 1)
 	print("\nKhulasa:", ", ".join(f"{k}={v}" for k, v in counts.items()))
 	if dry_run:
