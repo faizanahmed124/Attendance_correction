@@ -58,12 +58,35 @@ frappe.pages["attendance-checking-tool"].on_page_load = function (wrapper) {
 	const $body = $("#ac-body", wrapper);
 
 	const esc = frappe.utils.escape_html;
+
+	// Same status colours as the Attendance Correction Tool (Work From Home has none there, so teal)
+	// status: [class, light background, light text, dark background, dark text]
+	const STATUS_STYLE = {
+		Present: ["present", "#d4edda", "#155724", "#173d27", "#8fe3a8"],
+		Absent: ["absent", "#f8d7da", "#ea0920", "#4a1c22", "#ff9aa4"],
+		"Half Day": ["half", "#fff1c1", "#9a6b00", "#453708", "#ffd966"],
+		Rest: ["rest", "#e0f0ff", "#004b87", "#12344d", "#9fd3ff"],
+		Holiday: ["holiday", "#e8d9ff", "#5b2c83", "#33224d", "#d4b8ff"],
+		"On Leave": ["leave", "#ffe5d0", "#b45309", "#4a2c12", "#ffbf8a"],
+		"Work From Home": ["wfh", "#d2f4ee", "#0f6b5c", "#0f3f3a", "#7fe0d0"],
+	};
+	if (!document.getElementById("ac-status-style")) {
+		const css = Object.values(STATUS_STYLE).map(([c, bg, fg, dark_bg, dark_fg]) =>
+			`.ac-status-${c} { background: ${bg}; color: ${fg}; }`
+			+ `[data-theme="dark"] .ac-status-${c} { background: ${dark_bg}; color: ${dark_fg}; }`).join("");
+		$(`<style id="ac-status-style">.ac-status { display: inline-block; min-width: 120px; padding: 3px 10px;
+			border-radius: 6px; font-weight: 700; text-align: center; white-space: nowrap; }${css}</style>`).appendTo("head");
+	}
+	function status_html(status) {
+		const style = STATUS_STYLE[status];
+		return style ? `<span class="ac-status ac-status-${style[0]}">${esc(__(status))}</span>` : esc(status || "");
+	}
 	let render_token = 0;
 	const checked_title = (r) => (r.checked ? __("Checked by {0}", [r.checked_by]) : "");
 	function row_html(r, i) {
 		return `<tr data-i="${i}"><td>${esc(r.employee)}</td><td>${esc(r.employee_name || "")}</td>`
 			+ `<td>${frappe.datetime.str_to_user(r.attendance_date)}</td>`
-			+ `<td>${r.in_time}</td><td>${r.out_time}</td><td>${esc(r.status || "")}</td>`
+			+ `<td>${r.in_time}</td><td>${r.out_time}</td><td>${status_html(r.status)}</td>`
 			+ `<td>${r.duty_h}</td><td>${r.ot_h}</td><td>${r.ldh}</td>`
 			+ `<td><input type="checkbox" class="ac-row" ${r.checked ? "checked disabled" : ""} title="${esc(checked_title(r))}"></td></tr>`;
 	}

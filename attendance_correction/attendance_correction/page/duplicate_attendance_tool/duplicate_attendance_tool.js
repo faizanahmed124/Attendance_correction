@@ -7,10 +7,10 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 	const API = "attendance_correction.attendance_correction.page.duplicate_attendance_tool.duplicate_attendance_tool.";
 	const esc = (v) => frappe.utils.escape_html(String(v ?? ""));
 
-	let groups = []; // everything on the loaded date; the other filters only hide
+	let groups = []; // one per employee and date in the loaded range; the other filters only hide
 	let applied = {}; // those filters as they were when Load was last pressed
 	let departments = [];
-	let loaded_date = null;
+	let loaded = null; // { from_date, to_date } of the rows on screen
 	const selected = new Set(); // attendance names ticked for deletion
 	let req = 0;
 	let saving = false;
@@ -18,7 +18,8 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 	// ------------------------------------------------------------ filters
 
 	// nothing is shown or filtered until Load is pressed
-	const date_field = page.add_field({ fieldname: "date", label: __("Date"), fieldtype: "Date", reqd: 1 });
+	const from_field = page.add_field({ fieldname: "from_date", label: __("From Date"), fieldtype: "Date", reqd: 1 });
+	const to_field = page.add_field({ fieldname: "to_date", label: __("To Date"), fieldtype: "Date", reqd: 1 });
 	const dept_field = page.add_field({
 		fieldname: "department", label: __("Department"), fieldtype: "Autocomplete",
 		options: [], max_items: 1000, ignore_validation: 1, // part of a name filters too
@@ -85,7 +86,7 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 		<div class="dat-bar"><span class="dat-info"></span></div>
 		<div class="dat-scroll"><table>
 			<thead><tr>
-				<th>${__("Employee ID")}</th><th>${__("Employee Name")}</th><th>${__("Department")}</th>
+				<th>${__("Date")}</th><th>${__("Employee ID")}</th><th>${__("Employee Name")}</th><th>${__("Department")}</th>
 				<th>${__("Attendance")}</th><th>${__("Status")}</th><th>${__("Shift")}</th>
 				<th>${__("In")}</th><th>${__("Out")}</th>
 				<th class="num">${__("Duty H")}</th>
@@ -118,6 +119,11 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 		name: typed(name_field).toLowerCase(),
 	});
 
+	const user_date = (d) => frappe.datetime.str_to_user(d);
+	const range_text = ({ from_date, to_date }) =>
+		from_date === to_date ? user_date(from_date) : __("{0} to {1}", [user_date(from_date), user_date(to_date)]);
+	const group_key = (g) => `${g.date}|${g.employee}`;
+
 	function visible_groups() {
 		const { dept, id, name } = applied;
 		const exact = departments.some((d) => d.toLowerCase() === dept);
@@ -127,9 +133,10 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 			&& (!name || g.employee_name.toLowerCase().includes(name)));
 	}
 
-	function record_html(g, r, first, date) {
+	function record_html(g, r, first) {
 		const on = selected.has(r.name);
-		return `<tr class="rec${first ? " first" : ""}${on ? " on" : ""}" data-name="${esc(r.name)}" data-employee="${esc(g.employee)}">
+		return `<tr class="rec${first ? " first" : ""}${on ? " on" : ""}" data-name="${esc(r.name)}" data-key="${esc(group_key(g))}">
+			<td>${esc(user_date(g.date))}</td>
 			<td><a href="/app/employee/${encodeURIComponent(g.employee)}" target="_blank"><b>${esc(g.employee)}</b></a></td>
 			<td><b>${esc(g.employee_name)}</b>${first ? `<span class="badges">${group_badges(g)}</span>` : ""}</td>
 			<td>${esc(g.department || __("No Department"))}</td>
@@ -137,8 +144,8 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 				<span class="sub">${r.docstatus === 1 ? __("Submitted") : __("Draft")}</span></td>
 			<td>${pill(__(r.status), STATUS_COLOR[r.status] || "gray")}</td>
 			<td>${esc(r.shift || "—")}</td>
-			<td>${clock(r.in_time, date)}</td>
-			<td>${clock(r.out_time, date)}</td>
+			<td>${clock(r.in_time, g.date)}</td>
+			<td>${clock(r.out_time, g.date)}</td>
 			<td class="num">${hours(r.duty_h)}</td>
 			<td class="num">${hours(r.ot_h)}</td><td class="num">${hours(r.less_h)}</td>
 			<td class="del"><input type="checkbox" class="dat-tick" aria-label="${esc(__("Delete {0}", [r.name]))}"
@@ -153,18 +160,18 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 			+ (all ? pill(__("All records ticked: no attendance will remain"), "red") : "");
 	};
 
-	const group_html = (g, date) => g.records.map((r, i) => record_html(g, r, !i, date)).join("");
+	const group_html = (g) => g.records.map((r, i) => record_html(g, r, !i)).join("");
 
 	function message(text) {
-		$body.html(`<tr><td colspan="12" class="empty">${esc(text)}</td></tr>`);
+		$body.html(`<tr><td colspan="13" class="empty">${esc(text)}</td></tr>`);
 	}
 
 	function render() {
-		if (!loaded_date) return;
+		if (!loaded) return;
 		const list = visible_groups();
-		if (list.length) $body[0].innerHTML = list.map((g) => group_html(g, loaded_date)).join("");
+		if (list.length) $body[0].innerHTML = list.map(group_html).join("");
 		else if (groups.length) message(__("No employee with duplicate attendance matches these filters."));
-		else message(__("No duplicate attendance found on {0}.", [frappe.datetime.str_to_user(loaded_date)]));
+		else message(__("No duplicate attendance found for {0}.", [range_text(loaded)]));
 		summary();
 	}
 
@@ -172,7 +179,7 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 		const list = visible_groups();
 		const records = list.reduce((n, g) => n + g.records.length, 0);
 		const set = (k, v) => $root.find(`[data-k="${k}"]`).text(v);
-		set("employees", list.length);
+		set("employees", new Set(list.map((g) => g.employee)).size);
 		set("records", records);
 		set("extra", records - list.length);
 		set("selected", selected.size);
@@ -180,7 +187,7 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 
 		const shown = new Set(list.flatMap((g) => g.records.map((r) => r.name)));
 		const hidden = [...selected].filter((n) => !shown.has(n)).length;
-		let info = loaded_date ? __("Showing {0} of {1} employees", [list.length, groups.length]) : "";
+		let info = loaded ? __("Showing {0} of {1} duplicate cases (employee and date)", [list.length, groups.length]) : "";
 		if (hidden) info += " — " + __("{0} ticked records are hidden by the filters", [hidden]);
 		$root.find(".dat-info").text(info);
 
@@ -194,9 +201,9 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 		const name = $tr.attr("data-name");
 		this.checked ? selected.add(name) : selected.delete(name);
 		$tr.toggleClass("on", this.checked);
-		const employee = $tr.attr("data-employee");
-		const g = groups.find((x) => x.employee === employee);
-		if (g) $body.find("tr.first").filter((i, el) => el.dataset.employee === employee)
+		const key = $tr.attr("data-key");
+		const g = groups.find((x) => group_key(x) === key);
+		if (g) $body.find("tr.first").filter((i, el) => el.dataset.key === key)
 			.find(".badges").html(group_badges(g));
 		summary();
 	});
@@ -205,34 +212,38 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 
 	// the Load button: takes whatever is in the filters now
 	function load() {
-		const date = date_field.get_value();
-		if (!date) return frappe.show_alert({ message: __("Select a date first."), indicator: "orange" });
+		const range = { from_date: from_field.get_value(), to_date: to_field.get_value() };
+		const warn = (text) => frappe.show_alert({ message: text, indicator: "orange" });
+		if (!range.from_date || !range.to_date) return warn(__("Select From Date and To Date first."));
+		if (range.from_date > range.to_date) return warn(__("From Date cannot be after To Date."));
 		const go = () => {
 			applied = read_filters();
-			fetch_date(date);
+			fetch_range(range);
 		};
-		if (!selected.size || date === loaded_date) return go();
-		frappe.confirm(__("{0} ticked records are not saved. Load another date and discard the ticks?", [selected.size]), go);
+		if (!selected.size || same_range(range, loaded)) return go();
+		frappe.confirm(__("{0} ticked records are not saved. Load another date range and discard the ticks?", [selected.size]), go);
 	}
 
-	function fetch_date(date) {
+	const same_range = (a, b) => !!b && a.from_date === b.from_date && a.to_date === b.to_date;
+
+	function fetch_range(range) {
 		const my = ++req;
-		if (date !== loaded_date) {
-			// never leave another date's rows on screen
+		if (!same_range(range, loaded)) {
+			// never leave another range's rows on screen
 			groups = [];
-			loaded_date = null;
+			loaded = null;
 			selected.clear();
 			message(__("Loading..."));
 			summary();
 		}
 		frappe.call({
 			method: API + "get_duplicates",
-			args: { date },
+			args: range,
 			callback: (r) => {
 				if (my !== req) return; // a newer request superseded this one
 				const before = new Map(groups.flatMap((g) => g.records.map((x) => [x.name, x.modified])));
 				groups = r.message.groups;
-				loaded_date = date;
+				loaded = range;
 				// a tick survives a refresh only if that record is unchanged and still deletable
 				const valid = new Set(groups.flatMap((g) => g.records)
 					.filter((x) => !x.locked && before.get(x.name) === x.modified).map((x) => x.name));
@@ -242,7 +253,7 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 				render();
 			},
 			error: () => {
-				if (my === req && !loaded_date) message(__("Could not load. Press Load to try again."));
+				if (my === req && !loaded) message(__("Could not load. Press Load to try again."));
 			},
 		});
 	}
@@ -252,7 +263,7 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 	function save() {
 		if (saving) return;
 		if (!selected.size) return frappe.show_alert({ message: __("Tick at least one record first."), indicator: "orange" });
-		const date = loaded_date;
+		const range = loaded;
 		const chosen = groups
 			.map((g) => ({ g, del: g.records.filter((r) => selected.has(r.name)) }))
 			.filter((x) => x.del.length);
@@ -260,51 +271,52 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 		const extended = chosen.filter((x) => x.g.extended_hours);
 
 		const lines = chosen.map((x) => x.del.map((r) =>
-			`<tr><td>${esc(x.g.employee)}<br><span class="text-muted">${esc(x.g.employee_name)}</span></td>
+			`<tr><td>${esc(user_date(x.g.date))}</td><td>${esc(x.g.employee)}<br><span class="text-muted">${esc(x.g.employee_name)}</span></td>
 			<td>${esc(r.name)}</td><td>${esc(__(r.status))}</td><td>${esc(r.shift || "—")}</td>
 			<td>${x.g.records.length - x.del.length}</td></tr>`).join("")).join("");
 		let warnings = "";
 		if (emptied.length) {
-			warnings += `<div class="alert alert-danger">${esc(__("These employees will have NO attendance left on this date: {0}",
-				[emptied.map((x) => `${x.g.employee} ${x.g.employee_name}`).join(", ")]))}</div>`;
+			warnings += `<div class="alert alert-danger">${esc(__("These employees will have NO attendance left on the date shown: {0}",
+				[emptied.map((x) => `${x.g.employee} ${x.g.employee_name} (${user_date(x.g.date)})`).join(", ")]))}</div>`;
 		}
 		if (extended.length) {
 			warnings += `<div class="alert alert-warning">${esc(__("Extended Hours employees ({0}): the automatic job may rebuild their attendance from check-ins.",
-				[extended.map((x) => x.g.employee).join(", ")]))}</div>`;
+				[[...new Set(extended.map((x) => x.g.employee))].join(", ")]))}</div>`;
 		}
 
 		const dialog = new frappe.ui.Dialog({
-			title: __("Delete {0} attendance records of {1}?", [selected.size, frappe.datetime.str_to_user(date)]),
+			title: __("Delete {0} attendance records of {1}?", [selected.size, range_text(range)]),
 			size: "large",
 			fields: [{
 				fieldtype: "HTML",
 				options: `${warnings}<div style="max-height:45vh;overflow:auto;"><table class="table table-bordered" style="font-size:12.5px;">
-					<thead><tr><th>${__("Employee")}</th><th>${__("Attendance")}</th><th>${__("Status")}</th>
+					<thead><tr><th>${__("Date")}</th><th>${__("Employee")}</th><th>${__("Attendance")}</th><th>${__("Status")}</th>
 					<th>${__("Shift")}</th><th>${__("Records left")}</th></tr></thead><tbody>${lines}</tbody></table></div>
 					<p class="text-muted">${__("The records are cancelled and removed from the Attendance list.")}</p>`,
 			}],
 			primary_action_label: __("Delete"),
 			primary_action() {
 				dialog.hide();
-				send(date, chosen);
+				send(range, chosen);
 			},
 		});
 		dialog.get_primary_btn().removeClass("btn-primary").addClass("btn-danger");
 		dialog.show();
 	}
 
-	function send(date, chosen) {
+	function send(range, chosen) {
 		if (saving) return;
 		saving = true;
 		summary();
 		const selections = chosen.map((x) => ({
 			employee: x.g.employee,
+			date: x.g.date,
 			seen: Object.fromEntries(x.g.records.map((r) => [r.name, r.modified])),
 			delete: x.del.map((r) => r.name),
 		}));
 		frappe.call({
 			method: API + "delete_records",
-			args: { date, selections: JSON.stringify(selections) },
+			args: { selections: JSON.stringify(selections) },
 			freeze: true,
 			freeze_message: __("Deleting attendance..."),
 			callback: (r) => {
@@ -318,15 +330,16 @@ frappe.pages["duplicate-attendance-tool"].on_page_load = function (wrapper) {
 			always: () => {
 				saving = false;
 				summary();
-				fetch_date(date);
+				fetch_range(range);
 			},
 		});
 	}
 
 	window.addEventListener("beforeunload", (e) => { if (selected.size) { e.preventDefault(); e.returnValue = ""; } });
 	// coming back from an Attendance form or another page
-	$(wrapper).on("show", () => loaded_date && !saving && fetch_date(loaded_date));
+	$(wrapper).on("show", () => loaded && !saving && fetch_range(loaded));
 
 	summary();
-	date_field.set_value(frappe.datetime.get_today());
+	from_field.set_value(frappe.datetime.get_today());
+	to_field.set_value(frappe.datetime.get_today());
 };

@@ -1,4 +1,4 @@
-"""Duplicate Attendance Tool: employees holding more than one live attendance on one date,
+"""Duplicate Attendance Tool: employees holding more than one live attendance on the same date,
 and removal of the records the user ticks.
 
 Deleting goes through the normal cancel + delete of Attendance, so every app's hooks run and a
@@ -42,30 +42,35 @@ def _check_access():
 
 
 @frappe.whitelist(methods=["POST"])
-def get_duplicates(date):
-	"""Every employee with more than one draft / submitted attendance on `date`."""
+def get_duplicates(from_date, to_date):
+	"""One group for every employee and date, within the range, that has more than one
+	draft / submitted attendance."""
 	_check_access()
-	if not date:
-		frappe.throw(_("Date is required"))
-	date = getdate(date)
+	if not from_date or not to_date:
+		frappe.throw(_("From Date and To Date are required"))
+	from_date, to_date = getdate(from_date), getdate(to_date)
+	if from_date > to_date:
+		frappe.throw(_("From Date cannot be after To Date"))
 
-	rows = _fetch(date)
+	rows = _fetch(from_date, to_date)
 	names = [r.name for r in rows]
 	employees = list({r.employee for r in rows})
 	punches = _punches(names)
-	locks = _locks(date, rows)
+	locks = _locks(rows)
 	rest_days = _rest_days(names)
-	extended = _extended_hours(employees, date)
+	extended = _extended_hours(employees, from_date, to_date)
 
 	groups = {}
 	for r in rows:
-		group = groups.get(r.employee)
+		key = (r.employee, r.attendance_date)
+		group = groups.get(key)
 		if not group:
-			group = groups[r.employee] = {
+			group = groups[key] = {
+				"date": cstr(r.attendance_date),
 				"employee": r.employee,
 				"employee_name": r.employee_name or "",
 				"department": r.department or "",
-				"extended_hours": r.employee in extended,
+				"extended_hours": _is_extended(extended.get(r.employee, []), r.attendance_date),
 				"records": [],
 			}
 		group["records"].append(
@@ -97,7 +102,7 @@ def get_duplicates(date):
 			}
 		)
 
-	return {"date": cstr(date), "groups": list(groups.values()), "departments": _departments(groups.values())}
+	return {"groups": list(groups.values()), "departments": _departments(groups.values())}
 
 
 def _departments(groups):
@@ -109,29 +114,29 @@ def _departments(groups):
 	return sorted(names)
 
 
-def _fetch(date):
+def _fetch(from_date, to_date):
 	meta = frappe.get_meta("Attendance")
 	optional = "".join(
 		f", a.`{field}` as `{alias}`" for alias, field in OPTIONAL_FIELDS.items() if meta.has_field(field)
 	)
 	rows = frappe.db.sql(
 		f"""
-		select a.name, a.employee, coalesce(nullif(a.employee_name, ''), e.employee_name) as employee_name,
+		select a.name, a.employee, a.attendance_date, coalesce(nullif(a.employee_name, ''), e.employee_name) as employee_name,
 			coalesce(nullif(e.department, ''), a.department) as employee_department,
 			a.department, a.company, a.shift, a.status, a.docstatus, a.in_time, a.out_time,
 			a.working_hours, a.late_entry, a.early_exit, a.leave_type, a.leave_application,
 			a.owner, a.creation, a.modified {optional}
 		from `tabAttendance` a
 		join (
-			select employee from `tabAttendance`
-			where attendance_date = %(date)s and docstatus < 2
-			group by employee having count(*) > 1
-		) d on d.employee = a.employee
+			select employee, attendance_date from `tabAttendance`
+			where attendance_date between %(from_date)s and %(to_date)s and docstatus < 2
+			group by employee, attendance_date having count(*) > 1
+		) d on d.employee = a.employee and d.attendance_date = a.attendance_date
 		left join `tabEmployee` e on e.name = a.employee
-		where a.attendance_date = %(date)s and a.docstatus < 2
-		order by employee_name, a.employee, a.creation, a.name
+		where a.docstatus < 2
+		order by a.attendance_date, employee_name, a.employee, a.creation, a.name
 		""",
-		{"date": date},
+		{"from_date": from_date, "to_date": to_date},
 		as_dict=True,
 	)
 	for r in rows:
@@ -142,14 +147,14 @@ def _fetch(date):
 		allowed = set(
 			frappe.get_list(
 				"Attendance",
-				filters={"attendance_date": date, "docstatus": ("<", 2)},
+				filters={"attendance_date": ("between", [from_date, to_date]), "docstatus": ("<", 2)},
 				pluck="name",
 				limit_page_length=0,
 			)
 		)
-		# an employee is shown only with all of their records, never a partial set
-		hidden = {r.employee for r in rows if r.name not in allowed}
-		rows = [r for r in rows if r.employee not in hidden]
+		# an employee's date is shown only with all of its records, never a partial set
+		hidden = {(r.employee, r.attendance_date) for r in rows if r.name not in allowed}
+		rows = [r for r in rows if (r.employee, r.attendance_date) not in hidden]
 	return rows
 
 
@@ -168,26 +173,32 @@ def _punches(names):
 	return result
 
 
-def _locks(date, rows):
+def _locks(rows):
 	"""{attendance name: why it may not be deleted}"""
 	if not rows:
 		return {}
 	locks = {}
 
 	if frappe.db.table_exists("Salary Slip"):
-		slips = dict(
-			frappe.db.sql(
-				"""
-				select employee, name from `tabSalary Slip`
-				where docstatus = 1 and start_date <= %(date)s and end_date >= %(date)s
-					and employee in %(employees)s
-				""",
-				{"date": date, "employees": tuple({r.employee for r in rows})},
-			)
-		)
+		slips = {}
+		for slip in frappe.db.sql(
+			"""
+			select employee, name, start_date, end_date from `tabSalary Slip`
+			where docstatus = 1 and start_date <= %(last)s and end_date >= %(first)s
+				and employee in %(employees)s
+			""",
+			{
+				"first": min(r.attendance_date for r in rows),
+				"last": max(r.attendance_date for r in rows),
+				"employees": tuple({r.employee for r in rows}),
+			},
+			as_dict=True,
+		):
+			slips.setdefault(slip.employee, []).append(slip)
 		for r in rows:
-			if r.employee in slips:
-				locks[r.name] = _("Salary Slip {0} is submitted").format(slips[r.employee])
+			for slip in slips.get(r.employee, []):
+				if slip.start_date <= r.attendance_date <= slip.end_date:
+					locks[r.name] = _("Salary Slip {0} is submitted").format(slip.name)
 
 	# another app's correction request: deleting under it would leave it pointing at nothing
 	if frappe.db.table_exists("Attendance Draft"):
@@ -214,48 +225,57 @@ def _rest_days(names):
 	)
 
 
-def _extended_hours(employees, date):
-	"""Employees whose attendance on `date` is rebuilt from check-ins by the Extended Hours job."""
+def _extended_hours(employees, from_date, to_date):
+	"""{employee: Extended Hours periods that touch the range}"""
 	if not employees or not frappe.db.table_exists("Extended Hours Employee"):
-		return set()
+		return {}
 	rows = frappe.get_all(
 		"Extended Hours Employee",
 		filters={"enabled": 1, "employee": ("in", employees)},
 		fields=["employee", "from_date", "to_date"],
 		limit_page_length=0,
 	)
-	return {
-		r.employee
-		for r in rows
-		if (not r.from_date or getdate(r.from_date) <= date) and (not r.to_date or date <= getdate(r.to_date))
-	}
+	periods = {}
+	for r in rows:
+		if (not r.from_date or getdate(r.from_date) <= to_date) and (not r.to_date or from_date <= getdate(r.to_date)):
+			periods.setdefault(r.employee, []).append(r)
+	return periods
+
+
+def _is_extended(periods, date):
+	"""Whether the Extended Hours job rebuilds the attendance of `date` from check-ins."""
+	return any(
+		(not p.from_date or getdate(p.from_date) <= date) and (not p.to_date or date <= getdate(p.to_date))
+		for p in periods
+	)
 
 
 # ---------------------------------------------------------------- deleting
 
 
 @frappe.whitelist(methods=["POST"])
-def delete_records(date, selections):
-	"""selections: JSON list of {employee, seen: {attendance: modified}, delete: [attendance]}.
+def delete_records(selections):
+	"""selections: JSON list of {employee, date, seen: {attendance: modified}, delete: [attendance]}.
 
 	`seen` is what the user was looking at. If the records of that employee / date differ now,
 	nothing is deleted: the decision was made on outdated information.
 	"""
 	_check_access()
-	date = getdate(date)
 	selections = json.loads(selections) if isinstance(selections, str) else selections
 	if not selections:
 		frappe.throw(_("Nothing selected"))
-	if len({s["employee"] for s in selections}) != len(selections):
-		frappe.throw(_("Invalid request: an employee is listed twice"))
+	if not all(s.get("date") for s in selections):
+		frappe.throw(_("Invalid request: a date is missing"))
+	if len({(s["employee"], getdate(s["date"])) for s in selections}) != len(selections):
+		frappe.throw(_("Invalid request: an employee is listed twice for one date"))
 
 	# check everything before touching anything
 	plan = []
-	for sel in sorted(selections, key=lambda s: s["employee"]):
-		plan.append(_validate_selection(date, sel))
+	for sel in sorted(selections, key=lambda s: (s["employee"], getdate(s["date"]))):
+		plan.append(_validate_selection(getdate(sel["date"]), sel))
 
 	deleted = []
-	for employee, doomed, remaining in plan:
+	for employee, date, doomed, remaining in plan:
 		punches = []
 		for row in doomed:
 			punches += [(p, row) for p in _delete(row, remaining)]
@@ -263,7 +283,7 @@ def delete_records(date, selections):
 		_reassign_punches(punches, remaining)
 		_refresh_draft_slips(employee, date)
 
-	return {"deleted": len(deleted), "employees": len(plan)}
+	return {"deleted": len(deleted), "employees": len({p[0] for p in plan})}
 
 
 def _validate_selection(date, sel):
@@ -294,7 +314,7 @@ def _validate_selection(date, sel):
 		)
 
 	doomed = [r for r in live if r.name in wanted]
-	locks = _locks(date, doomed)
+	locks = _locks(doomed)
 	if locks:
 		frappe.throw(
 			"<br>".join(f"{frappe.utils.escape_html(n)}: {frappe.utils.escape_html(why)}" for n, why in locks.items()),
@@ -307,7 +327,7 @@ def _validate_selection(date, sel):
 			if not frappe.has_permission("Attendance", "delete", doc=row.name):
 				frappe.throw(_("You are not permitted to delete {0}").format(row.name), frappe.PermissionError)
 
-	return employee, doomed, [r for r in live if r.name not in wanted]
+	return employee, date, doomed, [r for r in live if r.name not in wanted]
 
 
 def _best(rows, shift):
