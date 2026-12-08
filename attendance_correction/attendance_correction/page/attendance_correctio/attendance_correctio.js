@@ -109,13 +109,18 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         return 0;
     }
 
+    // Drops only binary floating point noise (0.1 + 0.2 -> 0.3); 9 decimals is the database maximum
+    function exact(n) {
+        return parseFloat(n.toFixed(9));
+    }
+
     // ✅ LDH calculate karo duty hours se
     function calcLDH(duty_hours) {
         const dh = parseFloat(duty_hours) || 0;
         if (dh > 0 && dh < 8) {
-            return (8 - dh).toFixed(2);
+            return String(exact(8 - dh));
         }
-        return "0.00";
+        return "0";
     }
 
     $("#load-data").click(() => {
@@ -166,12 +171,12 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                         <th style="width:90px;">Employee</th>
                         <th style="width:170px;">Name</th>
                         <th style="width:100px;">Date</th>
-                        <th style="width:110px;">Status</th>
-                        <th style="width:70px;">Duty Hrs</th>
-                        <th style="width:70px;">OT Hrs</th>
-                        <th style="width:70px;">LDH</th>
-                        <th style="width:150px;">In Time</th>
-                        <th style="width:150px;">Out Time</th>
+                        <th style="width:145px;">Status</th>
+                        <th style="width:185px;">Duty Hrs</th>
+                        <th style="width:185px;">OT Hrs</th>
+                        <th style="width:185px;">LDH</th>
+                        <th style="width:190px;">In Time</th>
+                        <th style="width:190px;">Out Time</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -184,7 +189,7 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
             total_present_days += getPresentDayValue(row.status);
 
             const statusClass = getStatusClass(row.status);
-            const ldh_val = parseFloat(row.custom_less_duty_hour || 0).toFixed(2);
+            const ldh_val = row.custom_less_duty_hour || 0;
 
             html += `
                 <tr data-name="${row.name}">
@@ -233,11 +238,11 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                     <th colspan="2" style="text-align:right">Present Days:</th>
                     <th>${total_present_days}</th>
                     <th style="text-align:right">Total Duty Hrs:</th>
-                    <th>${total_duty.toFixed(2)}</th>
+                    <th>${exact(total_duty)}</th>
                     <th style="text-align:right">OT Hrs:</th>
-                    <th>${total_overtime.toFixed(2)}</th>
+                    <th>${exact(total_overtime)}</th>
                     <th style="text-align:right">LDH:</th>
-                    <th>${total_ldh.toFixed(2)}</th>
+                    <th>${exact(total_ldh)}</th>
                 </tr>
             </tfoot>
             </table>
@@ -296,9 +301,9 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                 total_present_days += getPresentDayValue(row.status);
             });
 
-            $("tfoot tr th:nth-child(5)").text(total_duty.toFixed(2));
-            $("tfoot tr th:nth-child(7)").text(total_overtime.toFixed(2));
-            $("tfoot tr th:nth-child(9)").text(total_ldh.toFixed(2));
+            $("tfoot tr th:nth-child(5)").text(exact(total_duty));
+            $("tfoot tr th:nth-child(7)").text(exact(total_overtime));
+            $("tfoot tr th:nth-child(9)").text(exact(total_ldh));
             $("tfoot tr th:nth-child(3)").text(total_present_days);
 
             if (field === "status") {
@@ -360,17 +365,22 @@ $(`<style>
     }
 
     .attendance-table-wrapper .table {
-        background-color: #ffffff !important;
-        color: #000000 !important;
+        background-color: var(--fg-color) !important;
+        color: var(--text-color) !important;
         table-layout: fixed;
         width: 100%;
+        min-width: 1440px;
+    }
+
+    .attendance-table-wrapper {
+        overflow-x: auto;
     }
 
     .attendance-table-wrapper .table td,
     .attendance-table-wrapper .table th {
-        background-color: #ffffff !important;
-        color: #000000 !important;
-        border-color: #dee2e6 !important;
+        background-color: var(--fg-color) !important;
+        color: var(--text-color) !important;
+        border-color: var(--border-color) !important;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -379,7 +389,7 @@ $(`<style>
     }
 
     .attendance-table-wrapper .table tbody tr:nth-child(even) td {
-        background-color: #f8f9fa !important;
+        background-color: var(--subtle-fg) !important;
     }
 
     /* Dirty row highlight */
@@ -457,45 +467,75 @@ $(`<style>
 
     /* Narrow inputs for duty/overtime columns */
     .attendance-table-wrapper input.duty-ot-input {
-        background-color: #ffffff !important;
-        color: #000000 !important;
-        border: 1px solid #ccc !important;
-        width: 60px !important;
+        background-color: var(--control-bg) !important;
+        color: var(--text-color) !important;
+        border: 1px solid var(--border-color) !important;
+        width: 100% !important;
         padding: 4px 5px !important;
         margin: 0 auto !important;
         display: block !important;
         text-align: center !important;
     }
 
+    .attendance-table-wrapper input.form-control {
+        background-color: var(--control-bg) !important;
+        color: var(--text-color) !important;
+        border: 1px solid var(--border-color) !important;
+    }
+
     /* LDH read-only input style */
-    .attendance-table-wrapper input.ldh-input {
-        background-color: #f0f0f0 !important;
-        color: #555555 !important;
-        border: 1px solid #ccc !important;
+    .attendance-table-wrapper input.form-control.ldh-input {
+        background-color: var(--subtle-accent, var(--control-bg)) !important;
+        color: var(--text-muted) !important;
+        border: 1px solid var(--border-color) !important;
         cursor: not-allowed !important;
     }
 
     /* Wider inputs for in/out time columns */
-    .attendance-table-wrapper input.time-input {
-        background-color: #f3f3f3 !important;
+    .attendance-table-wrapper input.form-control.time-input {
+        background-color: var(--control-bg) !important;
         cursor: not-allowed !important;
-        color: #000000 !important;
-        border: 1px solid #ccc !important;
-        width: 200px !important;
-        padding: 4px 10px !important;
+        color: var(--text-color) !important;
+        border: 1px solid var(--border-color) !important;
+        width: 100% !important;
+        padding: 4px 5px !important;
         margin: 0 auto !important;
         display: block !important;
         text-align: center !important;
     }
 
-    .attendance-table-wrapper input.form-control {
-        background-color: #ffffff !important;
-        color: #000000 !important;
-        border: 1px solid #ccc !important;
-    }
-
     .attendance-table-wrapper .table tfoot th {
         background-color: #2a4f8f !important;
         color: #ffffff !important;
+    }
+
+    /* Dark theme: row highlight and status colours */
+    [data-theme="dark"] .attendance-table-wrapper .table tbody tr.row-dirty td {
+        background-color: #1e3a5f !important;
+        border-left-color: #4a90e2 !important;
+    }
+    [data-theme="dark"] .attendance-table-wrapper select.status-present {
+        background-color: #173d27 !important;
+        color: #8fe3a8 !important;
+    }
+    [data-theme="dark"] .attendance-table-wrapper select.status-absent {
+        background-color: #4a1c22 !important;
+        color: #ff9aa4 !important;
+    }
+    [data-theme="dark"] .attendance-table-wrapper select.status-half {
+        background-color: #453708 !important;
+        color: #ffd966 !important;
+    }
+    [data-theme="dark"] .attendance-table-wrapper select.status-rest {
+        background-color: #12344d !important;
+        color: #9fd3ff !important;
+    }
+    [data-theme="dark"] .attendance-table-wrapper select.status-holiday {
+        background-color: #33224d !important;
+        color: #d4b8ff !important;
+    }
+    [data-theme="dark"] .attendance-table-wrapper select.status-leave {
+        background-color: #4a2c12 !important;
+        color: #ffbf8a !important;
     }
 </style>`).appendTo("head");

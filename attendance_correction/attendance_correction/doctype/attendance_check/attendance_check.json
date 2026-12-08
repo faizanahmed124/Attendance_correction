@@ -1,0 +1,33 @@
+{
+ "actions": [],
+ "autoname": "format:ACHK-{#####}",
+ "creation": "2026-12-02 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["employee", "employee_name", "attendance_date", "column_break_1", "checked_by", "checked_by_name"],
+ "fields": [
+  {"fieldname": "employee", "fieldtype": "Link", "in_list_view": 1, "in_standard_filter": 1, "label": "Employee", "options": "Employee", "reqd": 1},
+  {"fetch_from": "employee.employee_name", "fieldname": "employee_name", "fieldtype": "Data", "in_list_view": 1, "label": "Employee Name", "read_only": 1},
+  {"fieldname": "attendance_date", "fieldtype": "Date", "in_list_view": 1, "in_standard_filter": 1, "label": "Attendance Date", "reqd": 1},
+  {"fieldname": "column_break_1", "fieldtype": "Column Break"},
+  {"fieldname": "checked_by", "fieldtype": "Link", "read_only": 1, "in_list_view": 1, "in_standard_filter": 1, "label": "Checked By", "options": "User", "reqd": 1},
+  {"fieldname": "checked_by_name", "fieldtype": "Data", "label": "Checked By Name", "read_only": 1}
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-03 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Attendance Correction",
+ "name": "Attendance Check",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {"create": 1, "delete": 1, "read": 1, "report": 1, "role": "System Manager", "write": 1},
+  {"create": 1, "read": 1, "report": 1, "role": "HR Manager"},
+  {"create": 1, "read": 1, "report": 1, "role": "HR User"}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "employee_name"
+}

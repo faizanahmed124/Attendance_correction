@@ -1,28 +1,8 @@
 import frappe
 import json
+from decimal import Decimal
 from frappe.model.document import Document
 from frappe.utils import flt, formatdate, format_datetime
-from datetime import datetime
-
-# -----------------------------
-# Helper Function
-# -----------------------------
-def convert_to_mysql_datetime(dt_str):
-    """
-    Convert 'DD-MM-YYYY HH:mm' or 'DD-MM-YYYY' to MySQL DATETIME 'YYYY-MM-DD HH:MM:SS'
-    If input is None or empty, return None
-    """
-    if not dt_str:
-        return None
-    try:
-        if len(dt_str.strip()) > 10:
-            dt_obj = datetime.strptime(dt_str, "%d-%m-%Y %H:%M")
-        else:
-            dt_obj = datetime.strptime(dt_str, "%d-%m-%Y")
-        return dt_obj.strftime("%Y-%m-%d %H:%M:%S")
-    except Exception as e:
-        frappe.log_error(f"Date conversion failed for '{dt_str}': {e}", "Attendance Date Conversion")
-        return None
 
 # -----------------------------
 # Get Attendance Records
@@ -63,9 +43,9 @@ def get_attendance_records(employee=None, department=None, shift=None, from_date
         if row.get("attendance_date"):
             row["attendance_date"] = formatdate(row["attendance_date"], "dd-MM-yyyy")
         if row.get("in_time"):
-            row["in_time"] = format_datetime(row["in_time"], "dd-MM-yyyy HH:mm")
+            row["in_time"] = format_datetime(row["in_time"], "dd-MM-yyyy HH:mm:ss")
         if row.get("out_time"):
-            row["out_time"] = format_datetime(row["out_time"], "dd-MM-yyyy HH:mm")
+            row["out_time"] = format_datetime(row["out_time"], "dd-MM-yyyy HH:mm:ss")
 
     return attendance_records
 # -----------------------------
@@ -84,7 +64,7 @@ def update_attendance(data):
     # ✅ 1. Fetch ALL attendance records in ONE query
     placeholders = ", ".join(["%s"] * len(docnames))
     records = frappe.db.sql(f"""
-        SELECT name, status, custom_duty_hours, custom_overtime, custom_less_duty_hour, in_time, out_time, employee
+        SELECT name, status, custom_duty_hours, custom_overtime, custom_less_duty_hour, employee
         FROM `tabAttendance`
         WHERE name IN ({placeholders})
     """, docnames, as_dict=True)
@@ -142,28 +122,24 @@ def update_attendance(data):
             final_duty_hours = flt(row.get("custom_duty_hours", 0))
             final_overtime = incoming_overtime if allow_overtime else flt(old["custom_overtime"] or 0)
 
-        # ✅ LDH CALCULATE
+        # ✅ LDH CALCULATE (exact decimal subtraction, nothing rounded)
         standard_hours = 8.0
         if 0 < final_duty_hours < standard_hours:
-            final_less_duty = round(standard_hours - final_duty_hours, 2)
+            final_less_duty = float(Decimal("8") - Decimal(str(final_duty_hours)))
         else:
             final_less_duty = 0.0
 
-        in_time_mysql  = convert_to_mysql_datetime(row.get("in_time"))
-        out_time_mysql = convert_to_mysql_datetime(row.get("out_time"))
-
-        # Direct SQL update
+        # Direct SQL update. in_time / out_time are read-only in this tool and are never
+        # written, so the stored values stay exactly as they are (down to the second).
         frappe.db.sql("""
             UPDATE `tabAttendance`
             SET status = %s,
                 custom_duty_hours = %s,
                 custom_overtime = %s,
                 custom_less_duty_hour = %s,
-                in_time = %s,
-                out_time = %s,
                 docstatus = 1
             WHERE name = %s
-        """, (incoming_status, final_duty_hours, final_overtime, final_less_duty, in_time_mysql, out_time_mysql, docname))
+        """, (incoming_status, final_duty_hours, final_overtime, final_less_duty, docname))
 
         # Build change logs
         logs = []
@@ -175,10 +151,6 @@ def update_attendance(data):
             logs.append(f"Overtime changed from <b>{flt(old['custom_overtime'] or 0)}</b> → <b>{final_overtime}</b>")
         if flt(old["custom_less_duty_hour"] or 0) != flt(final_less_duty):
             logs.append(f"Less Duty Hours changed from <b>{flt(old['custom_less_duty_hour'] or 0)}</b> → <b>{final_less_duty}</b>")
-        if str(old["in_time"] or "") != str(in_time_mysql or ""):
-            logs.append(f"In Time changed from <b>{old['in_time'] or '-'}</b> → <b>{in_time_mysql or '-'}</b>")
-        if str(old["out_time"] or "") != str(out_time_mysql or ""):
-            logs.append(f"Out Time changed from <b>{old['out_time'] or '-'}</b> → <b>{out_time_mysql or '-'}</b>")
 
         if logs:
             logs_to_add.append((docname, "<br>".join(logs)))

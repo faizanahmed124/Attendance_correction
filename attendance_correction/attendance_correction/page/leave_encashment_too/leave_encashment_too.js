@@ -13,11 +13,12 @@ frappe.pages['leave-encashment-too'].on_page_load = function (wrapper) {
 
 	const fmt = (v) => format_currency(v || 0);
 
-	const filters = {};
+	let filters = {}; // as they were when Get Employees was last pressed
+	const fields = {};
 	const add_filter = (df) => {
-		const field = page.add_field(Object.assign({ change: () => { filters[df.fieldname] = field.get_value(); render(); } }, df));
-		return field;
+		fields[df.fieldname] = page.add_field(df);
 	};
+	const read_filters = () => Object.fromEntries(Object.entries(fields).map(([k, x]) => [k, x.get_value()]));
 	add_filter({ fieldname: 'employee', label: __('Employee ID'), fieldtype: 'Data' });
 	add_filter({ fieldname: 'employee_name', label: __('Employee Name'), fieldtype: 'Data' });
 	add_filter({ fieldname: 'department', label: __('Department'), fieldtype: 'Link', options: 'Department' });
@@ -142,9 +143,16 @@ frappe.pages['leave-encashment-too'].on_page_load = function (wrapper) {
 		});
 	});
 
-	page.add_inner_button(__('Get Employees'), () => fetch_employees());
+	page.add_inner_button(__('Get Employees'), () => {
+		filters = read_filters();
+		fetch_employees();
+	});
 	page.add_inner_button(__('Calculate'), () => {
 		const emps = targets(false);
+		if (!emps.length) {
+			frappe.msgprint(__('Please click Get Employees first.'));
+			return;
+		}
 		show_loader(__('Calculating...'));
 		frappe.call({ method: `${API}.calculate`, args: { employees: emps } }).then((r) => {
 			const res = r.message || {};
@@ -155,6 +163,5 @@ frappe.pages['leave-encashment-too'].on_page_load = function (wrapper) {
 		}).catch(render);
 	});
 
-	// list is always live from Leave Allocation, so new employees appear on load
-	fetch_employees();
+	$body.html(`<div class="text-muted p-4 text-center">${__('Set filters and click Get Employees to view records.')}</div>`);
 };

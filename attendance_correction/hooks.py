@@ -37,6 +37,7 @@ fixtures = [
 # include js, css files in header of desk.html
 # app_include_css = "/assets/attendance_correction/css/attendance_correction.css"
 # app_include_js = "/assets/attendance_correction/js/attendance_correction.js"
+app_include_js = "attendance_lock.bundle.js"
 
 # include js, css files in header of web template
 # web_include_css = "/assets/attendance_correction/css/attendance_correction.css"
@@ -144,7 +145,8 @@ doctype_js = {
 }
 
 override_doctype_class = {
-	"Leave Encashment": "attendance_correction.attendance_correction.overrides.leave_encashment.CustomLeaveEncashment"
+	"Leave Encashment": "attendance_correction.attendance_correction.overrides.leave_encashment.CustomLeaveEncashment",
+	"Attendance": "attendance_correction.attendance_correction.overrides.attendance.CustomAttendance",
 }
 
 # Document Events
@@ -168,11 +170,16 @@ doc_events = {
 		"on_update": "attendance_correction.attendance_correction.overrides.attendance_duplication.on_checkin",
 	},
 	"Attendance": {
+		"before_insert": "attendance_correction.attendance_correction.doctype.attendance_check.attendance_check.fill_checked_by",
 		"before_validate": "attendance_correction.attendance_correction.overrides.attendance_duplication.remove_absent_before_other_status"
 	},
 }
 
-after_migrate = "attendance_correction.attendance_correction.overrides.attendance_duplication.after_migrate"
+after_migrate = [
+	"attendance_correction.attendance_correction.overrides.attendance_duplication.after_migrate",
+	# "Payroll User" role for the Duplicate Attendance Tool
+	"attendance_correction.attendance_correction.page.duplicate_attendance_tool.duplicate_attendance_tool.ensure_role",
+]
 
 # doc_events = {
 # 	"*": {

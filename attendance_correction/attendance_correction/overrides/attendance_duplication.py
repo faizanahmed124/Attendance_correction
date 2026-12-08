@@ -33,7 +33,25 @@ SIGNATURE_FIELD = "custom_auto_signature"
 STATUS_RANK = {"Present": 5, "Work From Home": 4, "On Leave": 4, "Half Day": 3, "Absent": 1}
 
 
+def add_rest_status():
+	"""Add "Rest" to the Attendance status list (used by the Rest Day doctype)."""
+	options = (frappe.get_meta("Attendance").get_field("status").options or "").split("\n")
+	if "Rest" in options:
+		return
+	options.append("Rest")
+	frappe.make_property_setter(
+		{
+			"doctype": "Attendance",
+			"fieldname": "status",
+			"property": "options",
+			"value": "\n".join(options),
+			"property_type": "Text",
+		}
+	)
+
+
 def after_migrate():
+	add_rest_status()
 	create_custom_fields(
 		{
 			"Attendance": [
@@ -67,6 +85,29 @@ def after_migrate():
 		},
 		ignore_validate=True,
 	)
+	create_custom_fields(
+		{
+			"Attendance": [
+				{
+					"fieldname": "custom_checked_by",
+					"fieldtype": "Data",
+					"label": "Checked By",
+					"insert_after": SIGNATURE_FIELD,
+					"read_only": 1,
+					"allow_on_submit": 1,
+					"in_list_view": 1,
+					"in_standard_filter": 1,
+					"no_copy": 1,
+				}
+			]
+		},
+		ignore_validate=True,
+	)
+	from attendance_correction.attendance_correction.doctype.attendance_check.attendance_check import (
+		backfill_checked_by,
+	)
+
+	backfill_checked_by()
 
 
 # ---------------------------------------------------------------- configuration
@@ -343,6 +384,9 @@ def upsert_attendance(employee, date, values, log_names=()):
 
 	if any(r.status == "On Leave" for r in existing) and values["status"] == "Absent":
 		return  # an approved leave outranks an automatic Absent
+
+	if any(r.status == "Rest" for r in existing):
+		return  # set through a Rest Day document: never overwritten automatically
 
 	if len(existing) == 1 and _is_manual_edit(existing[0]) and not frappe.flags.get("extended_force"):
 		# someone changed this record by hand: keep it, only make sure the punches are linked
