@@ -1,5 +1,6 @@
 # Monthly Late Entry Report: employees jinhon ne mahine mein 3 ya zyada dafa late check-in kiya
-# Late = shift start + grace (Shift Type ka late entry grace) + extra grace se baad pehli check-in
+# Late = Attendance (late_entry = 1); late minutes = Attendance.custom_late_minutes (extra grace se zyada)
+# Late Dates mein har din ke saath aane ka waqt (Attendance.in_time): "02 (09:00)"
 
 from datetime import datetime, time, timedelta
 
@@ -71,62 +72,24 @@ def execute(filters=None):
     if not employees:
         return get_columns(), [], None, None, []
 
-    # shift types
-    shifts = {}
-    for s in frappe.get_all("Shift Type", fields=["name", "start_time", "late_entry_grace_period"], limit_page_length=0):
-        t = to_time(s.start_time)
-        if t:
-            shifts[s.name] = (t, cint(s.late_entry_grace_period))
-
-    # shift assignments overlapping the month
-    assigns = {}
-    for a in frappe.get_all(
-        "Shift Assignment",
-        filters={"docstatus": 1, "status": "Active", "start_date": ["<=", end]},
-        fields=["employee", "shift_type", "start_date", "end_date"],
-        limit_page_length=0,
-    ):
-        if a.employee in employees and (not a.end_date or getdate(a.end_date) >= start):
-            assigns.setdefault(a.employee, []).append(a)
-
-    # check-ins (one query)
-    checkins = {}
-    for c in frappe.db.sql(
-        """select employee, time, shift from `tabEmployee Checkin`
-           where time >= %s and time < %s order by time""",
-        (f"{start} 00:00:00", f"{end + timedelta(days=2)} 00:00:00"),
+    # late days come straight from Attendance: late_entry flag + its custom_late_minutes
+    late_by_emp = {}
+    for a in frappe.db.sql(
+        """select employee, attendance_date, custom_late_minutes, in_time
+           from `tabAttendance`
+           where docstatus = 1 and late_entry = 1
+             and status in ('Present', 'Half Day', 'Work From Home')
+             and attendance_date between %s and %s
+           order by attendance_date""",
+        (start, end),
         as_dict=True,
     ):
-        if c.employee in employees:
-            checkins.setdefault(c.employee, []).append(c)
-
-    def shift_for(emp, day, day_checkins):
-        for a in assigns.get(emp, []):
-            if getdate(a.start_date) <= day and (not a.end_date or getdate(a.end_date) >= day):
-                return a.shift_type
-        for c in day_checkins:
-            if c.shift:
-                return c.shift
-        return employees[emp].default_shift
+        late_min = cint(a.custom_late_minutes)
+        if a.employee in employees and (not extra or late_min > extra):
+            late_by_emp.setdefault(a.employee, []).append((getdate(a.attendance_date), a.in_time, late_min))
 
     data = []
-    for emp, rows in checkins.items():
-        late_days = []
-        day = start
-        while day <= end:
-            day_checkins = [c for c in rows if c.time.date() == day]
-            sh = shift_for(emp, day, day_checkins)
-            if sh in shifts:
-                st, grace = shifts[sh]
-                shift_start = datetime.combine(day, st)
-                w_from, w_to = shift_start - timedelta(hours=3), shift_start + timedelta(hours=12)
-                first = next((c.time for c in rows if w_from <= c.time < w_to), None)
-                if first:
-                    late_min = int((first - shift_start).total_seconds() // 60)
-                    if late_min > grace + extra:
-                        late_days.append((day, first, late_min))
-            day += timedelta(days=1)
-
+    for emp, late_days in late_by_emp.items():
         if len(late_days) >= min_count:
             e = employees[emp]
             total = sum(x[2] for x in late_days)
@@ -137,7 +100,9 @@ def execute(filters=None):
                     "department": short_dept(e.department),
                     "designation": e.designation,
                     "late_count": len(late_days),
-                    "late_dates": ", ".join(d.strftime("%d") for d, _, _ in late_days),
+                    "late_dates": ", ".join(
+                        f"{d.strftime('%d')} ({t.strftime('%H:%M') if t else '-'})" for d, t, _ in late_days
+                    ),
                     "total_late": f"{total // 60}:{total % 60:02d}",
                 }
             )
@@ -160,6 +125,6 @@ def get_columns():
         {"label": "Department", "fieldname": "department", "fieldtype": "Data", "width": 160},
         {"label": "Designation", "fieldname": "designation", "fieldtype": "Data", "width": 150},
         {"label": "Late Days", "fieldname": "late_count", "fieldtype": "Int", "width": 90},
-        {"label": "Late Dates", "fieldname": "late_dates", "fieldtype": "Data", "width": 260},
+        {"label": "Late Dates (arrival time)", "fieldname": "late_dates", "fieldtype": "Data", "width": 360},
         {"label": "Total Late (h:mm)", "fieldname": "total_late", "fieldtype": "Data", "width": 130},
     ]
