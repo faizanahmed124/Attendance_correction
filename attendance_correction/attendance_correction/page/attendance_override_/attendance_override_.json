@@ -4,13 +4,17 @@
  "docstatus": 0,
  "doctype": "Page",
  "idx": 0,
- "modified": "2026-04-25 19:09:44.236618",
+ "modified": "2026-12-01 16:53:12.631201",
  "modified_by": "Administrator",
  "module": "Attendance Correction",
- "name": "attendance-override-",
+ "name": "attendance_override_",
  "owner": "Administrator",
- "page_name": "attendance-override-",
- "roles": [],
+ "page_name": "attendance_override_",
+ "roles": [
+  {
+   "role": "System Manager"
+  }
+ ],
  "script": null,
  "standard": "Yes",
  "style": null,

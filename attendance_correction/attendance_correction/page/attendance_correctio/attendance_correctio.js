@@ -164,14 +164,15 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                 <thead>
                     <tr>
                         <th style="width:90px;">Employee</th>
-                        <th style="width:170px;">Name</th>
-                        <th style="width:100px;">Date</th>
-                        <th style="width:110px;">Status</th>
-                        <th style="width:70px;">Duty Hrs</th>
-                        <th style="width:70px;">OT Hrs</th>
-                        <th style="width:70px;">LDH</th>
-                        <th style="width:150px;">In Time</th>
-                        <th style="width:150px;">Out Time</th>
+                        <th style="width:200px;">Name</th>
+                        <th style="width:115px;">Date</th>
+                        <th style="width:125px;">Status</th>
+                        <th style="width:85px;">Duty Hrs</th>
+                        <th style="width:85px;">OT Hrs</th>
+                        <th style="width:85px;">LDH</th>
+                        <th style="width:215px;">In Time</th>
+                        <th style="width:215px;">Out Time</th>
+                        <th style="width:420px;">Reason</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -222,6 +223,7 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                         <input type="text" data-i="${i}" data-field="out_time" data-name="${row.name}"
                             value="${row.out_time || ''}" class="form-control time-input" readonly tabindex="-1">
                     </td>
+                    <td class="reason-cell reason-${row.reason_level || ""}" title="${frappe.utils.escape_html((row.absent_reason || "") + (row.reason_policy ? "\nPolicy: " + row.reason_policy : ""))}">${frappe.utils.escape_html(row.absent_reason || "")}${row.reason_policy ? `<div class="reason-policy">Policy: ${frappe.utils.escape_html(row.reason_policy)}</div>` : ""}</td>
                 </tr>
             `;
         });
@@ -231,13 +233,12 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
             <tfoot>
                 <tr>
                     <th colspan="2" style="text-align:right">Present Days:</th>
-                    <th>${total_present_days}</th>
-                    <th style="text-align:right">Total Duty Hrs:</th>
-                    <th>${total_duty.toFixed(2)}</th>
-                    <th style="text-align:right">OT Hrs:</th>
-                    <th>${total_overtime.toFixed(2)}</th>
-                    <th style="text-align:right">LDH:</th>
-                    <th>${total_ldh.toFixed(2)}</th>
+                    <th class="ft-present">${total_present_days}</th>
+                    <th style="text-align:right">Total:</th>
+                    <th class="ft-duty">${total_duty.toFixed(2)}</th>
+                    <th class="ft-ot">${total_overtime.toFixed(2)}</th>
+                    <th class="ft-ldh">${total_ldh.toFixed(2)}</th>
+                    <th colspan="3"></th>
                 </tr>
             </tfoot>
             </table>
@@ -296,10 +297,10 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                 total_present_days += getPresentDayValue(row.status);
             });
 
-            $("tfoot tr th:nth-child(5)").text(total_duty.toFixed(2));
-            $("tfoot tr th:nth-child(7)").text(total_overtime.toFixed(2));
-            $("tfoot tr th:nth-child(9)").text(total_ldh.toFixed(2));
-            $("tfoot tr th:nth-child(3)").text(total_present_days);
+            $("tfoot th.ft-duty").text(total_duty.toFixed(2));
+            $("tfoot th.ft-ot").text(total_overtime.toFixed(2));
+            $("tfoot th.ft-ldh").text(total_ldh.toFixed(2));
+            $("tfoot th.ft-present").text(total_present_days);
 
             if (field === "status") {
                 inputEl
@@ -376,6 +377,20 @@ $(`<style>
         white-space: nowrap;
         text-align: center !important;
         vertical-align: middle !important;
+        font-size: 16px !important;
+        padding: 10px 8px !important;
+    }
+
+    .attendance-table-wrapper .table thead th {
+        font-size: 16px !important;
+        font-weight: 700 !important;
+    }
+
+    /* slightly larger text for inputs and status */
+    .attendance-table-wrapper input.form-control,
+    .attendance-table-wrapper select.status-select {
+        font-size: 16px !important;
+        height: 36px !important;
     }
 
     .attendance-table-wrapper .table tbody tr:nth-child(even) td {
@@ -460,8 +475,8 @@ $(`<style>
         background-color: #ffffff !important;
         color: #000000 !important;
         border: 1px solid #ccc !important;
-        width: 60px !important;
-        padding: 4px 5px !important;
+        width: 70px !important;
+        padding: 5px 6px !important;
         margin: 0 auto !important;
         display: block !important;
         text-align: center !important;
@@ -482,7 +497,7 @@ $(`<style>
         color: #000000 !important;
         border: 1px solid #ccc !important;
         width: 200px !important;
-        padding: 4px 10px !important;
+        padding: 5px 8px !important;
         margin: 0 auto !important;
         display: block !important;
         text-align: center !important;
@@ -492,6 +507,26 @@ $(`<style>
         background-color: #ffffff !important;
         color: #000000 !important;
         border: 1px solid #ccc !important;
+    }
+
+    /* Reason column (all rows, read-only) */
+    .attendance-table-wrapper .table td.reason-cell {
+        white-space: normal !important;
+        text-align: left !important;
+        font-size: 15px !important;
+        line-height: 1.4;
+        color: #555555 !important;
+    }
+    .attendance-table-wrapper .table td.reason-bad  { color: #b02a37 !important; font-weight: 600; }
+    .attendance-table-wrapper .table td.reason-warn { color: #9a5b00 !important; }
+    .attendance-table-wrapper .table td.reason-info { color: #1f5fa8 !important; }
+    .attendance-table-wrapper .table td.reason-ok   { color: #2e7d32 !important; }
+    .attendance-table-wrapper .table td.reason-cell .reason-policy {
+        margin-top: 3px;
+        font-size: 13px;
+        font-weight: 400;
+        font-style: italic;
+        color: #6c757d;
     }
 
     .attendance-table-wrapper .table tfoot th {

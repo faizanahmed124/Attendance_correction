@@ -1,5 +1,6 @@
 # Monthly Late Entry Report: employees jinhon ne mahine mein 3 ya zyada dafa late check-in kiya
 # Late = Attendance (late_entry = 1); late minutes = Attendance.custom_late_minutes (extra grace se zyada)
+# Late Dates mein har din ke saath aane ka waqt (Attendance.in_time): "02 (09:00)"
 
 from datetime import datetime, time, timedelta
 
@@ -74,7 +75,7 @@ def execute(filters=None):
     # late days come straight from Attendance: late_entry flag + its custom_late_minutes
     late_by_emp = {}
     for a in frappe.db.sql(
-        """select employee, attendance_date, custom_late_minutes
+        """select employee, attendance_date, custom_late_minutes, in_time
            from `tabAttendance`
            where docstatus = 1 and late_entry = 1
              and status in ('Present', 'Half Day', 'Work From Home')
@@ -85,7 +86,7 @@ def execute(filters=None):
     ):
         late_min = cint(a.custom_late_minutes)
         if a.employee in employees and (not extra or late_min > extra):
-            late_by_emp.setdefault(a.employee, []).append((getdate(a.attendance_date), None, late_min))
+            late_by_emp.setdefault(a.employee, []).append((getdate(a.attendance_date), a.in_time, late_min))
 
     data = []
     for emp, late_days in late_by_emp.items():
@@ -99,7 +100,9 @@ def execute(filters=None):
                     "department": short_dept(e.department),
                     "designation": e.designation,
                     "late_count": len(late_days),
-                    "late_dates": ", ".join(f"{d.strftime('%d')} ({m} min)" for d, _, m in late_days),
+                    "late_dates": ", ".join(
+                        f"{d.strftime('%d')} ({t.strftime('%H:%M') if t else '-'})" for d, t, _ in late_days
+                    ),
                     "total_late": f"{total // 60}:{total % 60:02d}",
                 }
             )
@@ -122,6 +125,6 @@ def get_columns():
         {"label": "Department", "fieldname": "department", "fieldtype": "Data", "width": 160},
         {"label": "Designation", "fieldname": "designation", "fieldtype": "Data", "width": 150},
         {"label": "Late Days", "fieldname": "late_count", "fieldtype": "Int", "width": 90},
-        {"label": "Late Dates (minutes)", "fieldname": "late_dates", "fieldtype": "Data", "width": 360},
+        {"label": "Late Dates (arrival time)", "fieldname": "late_dates", "fieldtype": "Data", "width": 360},
         {"label": "Total Late (h:mm)", "fieldname": "total_late", "fieldtype": "Data", "width": 130},
     ]
