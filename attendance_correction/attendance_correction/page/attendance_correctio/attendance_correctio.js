@@ -5,35 +5,36 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         single_column: true
     });
 
+    // full screen width for this page only
+    $(wrapper).addClass("attendance-correction-page");
+
     page.body.html(`
-        <div class="form-inline" style="gap:10px; display:flex; flex-wrap:wrap; align-items:center; margin-bottom:10px;">
-            <div class="form-group">
-                <label style="margin-right:5px;">Employee</label>
-                <input type="text" class="form-control" id="employee" style="width:150px;">
+        <div class="attendance-filters">
+            <div class="filter-field">
+                <label for="employee">Employee</label>
+                <input type="text" class="form-control" id="employee" placeholder="Employee ID">
             </div>
 
-            <div class="form-group" id="department-wrapper">
+            <div class="filter-field" id="department-wrapper">
                 <!-- Department Link field will be injected here -->
             </div>
 
-            <div class="form-group" id="branch-wrapper">
+            <div class="filter-field" id="branch-wrapper">
                 <!-- Branch Link field will be injected here -->
             </div>
 
-            <div class="form-group">
-                <label style="margin-right:5px;">From Date</label>
-                <input type="date" class="form-control" id="from_date" style="width:140px;">
+            <div class="filter-field">
+                <label for="from_date">From Date</label>
+                <input type="date" class="form-control" id="from_date">
             </div>
 
-            <div class="form-group">
-                <label style="margin-right:5px;">To Date</label>
-                <input type="date" class="form-control" id="to_date" style="width:140px;">
+            <div class="filter-field">
+                <label for="to_date">To Date</label>
+                <input type="date" class="form-control" id="to_date">
             </div>
 
-            <button class="btn btn-primary" id="load-data" style="margin-left:5px;">Load Data</button>
+            <button class="btn btn-primary" id="load-data">Load Data</button>
         </div>
-
-        <hr>
 
         <div id="attendance-table"></div>
 
@@ -46,7 +47,7 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         df: {
             fieldtype: "Link",
             options: "Department",
-            label: "Department :",
+            label: "Department",
             fieldname: "department",
             placeholder: "Select Department"
         },
@@ -59,7 +60,7 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         df: {
             fieldtype: "Link",
             options: "Branch",
-            label: "Branch :",
+            label: "Branch",
             fieldname: "branch",
             placeholder: "Select Branch"
         },
@@ -71,32 +72,12 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
     const MAX_DATE = `${new Date().getFullYear() + 10}-12-31`;
     page.body.find("#from_date, #to_date").attr({ min: MIN_DATE, max: MAX_DATE });
 
-    // Number of rows visible at once; the rest scroll inside the table
-    const VISIBLE_ROWS = 15;
     const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
     // "dd-MM-yyyy" -> weekday name
     function getDayName(date_str) {
         const [d, m, y] = String(date_str || "").split("-").map(Number);
         return d && m && y ? DAY_NAMES[new Date(y, m - 1, d).getDay()] : "";
-    }
-
-    // Height of header + VISIBLE_ROWS rows + footer, measured from the rendered table
-    function fitVisibleRows() {
-        const wrapper = page.body.find(".attendance-table-wrapper")[0];
-        if (!wrapper) return;
-        const rows = wrapper.querySelectorAll("tbody tr");
-        if (rows.length <= VISIBLE_ROWS) {
-            wrapper.style.maxHeight = "";
-            return;
-        }
-        let height = wrapper.querySelector("thead").offsetHeight + wrapper.querySelector("tfoot").offsetHeight;
-        for (let i = 0; i < VISIBLE_ROWS; i++) {
-            height += rows[i].offsetHeight;
-        }
-        // horizontal scrollbar, when there is one
-        height += wrapper.offsetHeight - wrapper.clientHeight;
-        wrapper.style.maxHeight = `${height}px`;
     }
 
     let tableData = [];
@@ -226,15 +207,15 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
             <table class="table table-bordered attendance-col-sized">
                 <thead>
                     <tr>
-                        <th style="width:80px;">Employee</th>
-                        <th style="width:150px;">Name</th>
-                        <th style="width:95px;">Date</th>
-                        <th style="width:105px;">Status</th>
-                        <th style="width:80px;">Duty Hrs</th>
-                        <th style="width:80px;">OT Hrs</th>
-                        <th style="width:80px;">LDH</th>
-                        <th style="width:160px;">In Time</th>
-                        <th style="width:160px;">Out Time</th>
+                        <th style="width:6%;">Employee</th>
+                        <th style="width:11%;">Name</th>
+                        <th style="width:7.5%;">Date</th>
+                        <th style="width:8%;">Status</th>
+                        <th style="width:5%;">Duty Hrs</th>
+                        <th style="width:5%;">OT Hrs</th>
+                        <th style="width:5%;">LDH</th>
+                        <th style="width:11.5%;">In Time</th>
+                        <th style="width:11.5%;">Out Time</th>
                         <th>Reason</th>
                     </tr>
                 </thead>
@@ -308,7 +289,6 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         `;
 
         $("#attendance-table").html(`<div class="attendance-table-wrapper">${html}</div>`);
-        fitVisibleRows();
 
         // ✅ .off() prevents duplicate handlers on every Load Data click
         $("#attendance-table").off("change").on("change", "input, select", function() {
@@ -424,6 +404,72 @@ $(`<style>
         position: relative !important;
     }
 
+    .attendance-correction-page .container {
+        max-width: 100% !important;
+    }
+    .attendance-correction-page .page-head .container,
+    .attendance-correction-page .container.page-body {
+        padding-left: 24px;
+        padding-right: 24px;
+    }
+
+    /* a clipping ancestor would stop the table header from sticking */
+    .attendance-correction-page .layout-main-section.frappe-card {
+        overflow: visible;
+    }
+
+    .attendance-filters {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 16px;
+        padding: 16px 20px;
+        margin-bottom: 16px;
+        background-color: var(--fg-color);
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+    }
+    .attendance-filters .filter-field {
+        flex: 1 1 170px;
+        max-width: 280px;
+    }
+    .attendance-filters .frappe-control,
+    .attendance-filters .form-group {
+        margin: 0;
+    }
+    .attendance-filters .help-box {
+        display: none !important;
+    }
+    .attendance-filters label,
+    .attendance-filters .control-label {
+        display: block;
+        margin-bottom: 4px;
+        padding: 0;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--text-muted);
+    }
+    .attendance-filters input.form-control {
+        width: 100%;
+        height: 34px;
+        background-color: var(--control-bg);
+    }
+    .attendance-filters #load-data {
+        height: 34px;
+        padding: 0 28px;
+        font-weight: 600;
+    }
+
+    #save-changes {
+        margin: 4px 0 24px;
+        padding: 8px 28px;
+        font-weight: 600;
+    }
+
+    .attendance-table-wrapper {
+        margin-bottom: 12px;
+    }
+
     .attendance-table-wrapper .table {
         background-color: var(--fg-color) !important;
         color: var(--text-color) !important;
@@ -436,12 +482,6 @@ $(`<style>
         border-width: 0 !important;
     }
 
-    .attendance-table-wrapper {
-        overflow: auto;
-        margin-bottom: 10px;
-        border-bottom: 1px solid var(--border-color);
-    }
-
     .attendance-table-wrapper .table td,
     .attendance-table-wrapper .table th {
         background-color: var(--fg-color) !important;
@@ -452,9 +492,9 @@ $(`<style>
         white-space: nowrap;
         text-align: center !important;
         vertical-align: middle !important;
-        font-size: 13px !important;
-        height: 38px;
-        padding: 2px 6px !important;
+        font-size: 13.5px !important;
+        height: 50px;
+        padding: 6px 10px !important;
         border-width: 0 1px 1px 0 !important;
         border-style: solid !important;
     }
@@ -463,22 +503,41 @@ $(`<style>
         border-left-width: 1px !important;
     }
 
-    /* header and totals stay in place while the rows scroll */
+    /* the page scrolls; header stays below the title bar and totals at the screen bottom */
     .attendance-table-wrapper .table thead th {
         position: sticky;
-        top: 0;
+        top: calc(var(--navbar-height) + var(--page-head-height));
         z-index: 2;
         border-top-width: 1px !important;
+        height: 44px;
+        font-weight: 700 !important;
+        font-size: 12px !important;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        background-color: var(--subtle-fg) !important;
     }
 
     .attendance-table-wrapper .table tfoot th {
         position: sticky;
         bottom: 0;
         z-index: 2;
+        height: 46px;
+        font-size: 14px !important;
     }
 
-    .attendance-table-wrapper .table thead th {
-        font-weight: 700 !important;
+    .attendance-table-wrapper .table thead tr > :first-child { border-top-left-radius: 10px; }
+    .attendance-table-wrapper .table thead tr > :last-child  { border-top-right-radius: 10px; }
+    .attendance-table-wrapper .table tfoot tr > :first-child { border-bottom-left-radius: 10px; }
+    .attendance-table-wrapper .table tfoot tr > :last-child  { border-bottom-right-radius: 10px; }
+
+    /* narrow screens only: sideways scroll (never vertical), so the header cannot stick */
+    @media (max-width: 1320px) {
+        .attendance-table-wrapper {
+            overflow-x: auto;
+        }
+        .attendance-table-wrapper .table thead th {
+            position: static;
+        }
     }
 
     .attendance-table-wrapper .table td.date-cell {
@@ -493,9 +552,10 @@ $(`<style>
     .attendance-table-wrapper input.form-control,
     .attendance-table-wrapper select.status-select {
         font-size: 13px !important;
-        height: 28px !important;
+        height: 32px !important;
         width: 100% !important;
-        padding: 2px 4px !important;
+        padding: 4px 6px !important;
+        border-radius: 8px !important;
     }
 
     .attendance-table-wrapper .table tbody tr:nth-child(even) td {
@@ -618,16 +678,9 @@ $(`<style>
     .attendance-table-wrapper .table td.reason-cell {
         white-space: normal !important;
         text-align: left !important;
-        font-size: 11.5px !important;
-        line-height: 15px;
+        font-size: 12.5px !important;
+        line-height: 18px;
         color: var(--text-muted) !important;
-    }
-    /* two lines at most, so every row keeps the same height (full text on hover) */
-    .attendance-table-wrapper .reason-text {
-        display: -webkit-box;
-        -webkit-box-orient: vertical;
-        -webkit-line-clamp: 2;
-        overflow: hidden;
     }
     .attendance-table-wrapper .table td.reason-bad  { color: #b02a37 !important; font-weight: 600; }
     .attendance-table-wrapper .table td.reason-warn { color: #9a5b00 !important; }
