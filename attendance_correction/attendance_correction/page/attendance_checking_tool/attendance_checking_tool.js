@@ -269,7 +269,10 @@ frappe.pages["attendance-checking-tool"].on_page_load = function (wrapper) {
 	window.addEventListener("beforeunload", (e) => { if (pending.size) { e.preventDefault(); e.returnValue = ""; } });
 
 	// Leaving for another page is stopped by public/js/attendance_lock.bundle.js
-	frappe.attendance_guard.register({ count: () => pending.size, ask: must_save });
+	// The page must still open if that script is not there (assets not built, or a tab opened before an update):
+	// an error here stops Frappe from showing the page at all.
+	if (frappe.attendance_guard) frappe.attendance_guard.register({ count: () => pending.size, ask: must_save });
+	else console.warn("attendance_lock.bundle.js is not loaded: leaving with unsaved checks is not blocked");
 
 	must_save(); // left unsaved from earlier (tab closed, fresh login...)
 };

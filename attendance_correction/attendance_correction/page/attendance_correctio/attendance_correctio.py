@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 # Get Attendance Records
 # -----------------------------
 @frappe.whitelist()
-def get_attendance_records(employee=None, department=None, shift=None, from_date=None, to_date=None):
+def get_attendance_records(employee=None, department=None, shift=None, from_date=None, to_date=None, branch=None):
     filters = {}
 
     if employee:
@@ -21,6 +21,16 @@ def get_attendance_records(employee=None, department=None, shift=None, from_date
         filters["shift"] = shift
     if from_date and to_date:
         filters["attendance_date"] = ["between", [from_date, to_date]]
+
+    # Branch lives on the Employee master, not on Attendance
+    if branch:
+        employee_filters = {"branch": branch}
+        if employee:
+            employee_filters["name"] = employee
+        employees = frappe.get_all("Employee", filters=employee_filters, pluck="name")
+        if not employees:
+            return []
+        filters["employee"] = ["in", employees]
 
     attendance_records = frappe.get_all(
         "Attendance",

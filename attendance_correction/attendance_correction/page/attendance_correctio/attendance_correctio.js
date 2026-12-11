@@ -16,6 +16,10 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                 <!-- Department Link field will be injected here -->
             </div>
 
+            <div class="form-group" id="branch-wrapper">
+                <!-- Branch Link field will be injected here -->
+            </div>
+
             <div class="form-group">
                 <label style="margin-right:5px;">From Date</label>
                 <input type="date" class="form-control" id="from_date" style="width:140px;">
@@ -48,6 +52,52 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         },
         render_input: true
     });
+
+    // Branch Link Field
+    let branch_field = frappe.ui.form.make_control({
+        parent: page.body.find("#branch-wrapper"),
+        df: {
+            fieldtype: "Link",
+            options: "Branch",
+            label: "Branch :",
+            fieldname: "branch",
+            placeholder: "Select Branch"
+        },
+        render_input: true
+    });
+
+    // Calendar range: 2026 up to 10 years after the current year
+    const MIN_DATE = "2026-01-01";
+    const MAX_DATE = `${new Date().getFullYear() + 10}-12-31`;
+    page.body.find("#from_date, #to_date").attr({ min: MIN_DATE, max: MAX_DATE });
+
+    // Number of rows visible at once; the rest scroll inside the table
+    const VISIBLE_ROWS = 15;
+    const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+    // "dd-MM-yyyy" -> weekday name
+    function getDayName(date_str) {
+        const [d, m, y] = String(date_str || "").split("-").map(Number);
+        return d && m && y ? DAY_NAMES[new Date(y, m - 1, d).getDay()] : "";
+    }
+
+    // Height of header + VISIBLE_ROWS rows + footer, measured from the rendered table
+    function fitVisibleRows() {
+        const wrapper = page.body.find(".attendance-table-wrapper")[0];
+        if (!wrapper) return;
+        const rows = wrapper.querySelectorAll("tbody tr");
+        if (rows.length <= VISIBLE_ROWS) {
+            wrapper.style.maxHeight = "";
+            return;
+        }
+        let height = wrapper.querySelector("thead").offsetHeight + wrapper.querySelector("tfoot").offsetHeight;
+        for (let i = 0; i < VISIBLE_ROWS; i++) {
+            height += rows[i].offsetHeight;
+        }
+        // horizontal scrollbar, when there is one
+        height += wrapper.offsetHeight - wrapper.clientHeight;
+        wrapper.style.maxHeight = `${height}px`;
+    }
 
     let tableData = [];
     let originalData = {};
@@ -129,10 +179,18 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         const shift      = $("#shift").val();
         const from_date  = $("#from_date").val();
         const to_date    = $("#to_date").val();
+        const branch     = branch_field.get_value();
+
+        // min/max only limit the picker, a typed date can still be outside the range
+        if ([from_date, to_date].some(d => d && (d < MIN_DATE || d > MAX_DATE))) {
+            frappe.msgprint(__("Please select dates between {0} and {1}.",
+                [frappe.datetime.str_to_user(MIN_DATE), frappe.datetime.str_to_user(MAX_DATE)]));
+            return;
+        }
 
         frappe.call({
             method: "attendance_correction.attendance_correction.page.attendance_correctio.attendance_correctio.get_attendance_records",
-            args: { employee: emp, department: department, shift: shift, from_date: from_date, to_date: to_date },
+            args: { employee: emp, department: department, shift: shift, from_date: from_date, to_date: to_date, branch: branch },
             callback: function(r) {
                 tableData = r.message || [];
                 originalData = {};
@@ -168,16 +226,16 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
             <table class="table table-bordered attendance-col-sized">
                 <thead>
                     <tr>
-                        <th style="width:90px;">Employee</th>
-                        <th style="width:200px;">Name</th>
-                        <th style="width:115px;">Date</th>
-                        <th style="width:145px;">Status</th>
-                        <th style="width:185px;">Duty Hrs</th>
-                        <th style="width:185px;">OT Hrs</th>
-                        <th style="width:185px;">LDH</th>
-                        <th style="width:215px;">In Time</th>
-                        <th style="width:215px;">Out Time</th>
-                        <th style="width:420px;">Reason</th>
+                        <th style="width:80px;">Employee</th>
+                        <th style="width:150px;">Name</th>
+                        <th style="width:95px;">Date</th>
+                        <th style="width:105px;">Status</th>
+                        <th style="width:80px;">Duty Hrs</th>
+                        <th style="width:80px;">OT Hrs</th>
+                        <th style="width:80px;">LDH</th>
+                        <th style="width:160px;">In Time</th>
+                        <th style="width:160px;">Out Time</th>
+                        <th>Reason</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -195,8 +253,8 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
             html += `
                 <tr data-name="${row.name}">
                     <td>${row.employee}</td>
-                    <td>${row.employee_name}</td>
-                    <td>${row.attendance_date}</td>
+                    <td title="${frappe.utils.escape_html(row.employee_name || "")}">${row.employee_name}</td>
+                    <td class="date-cell">${row.attendance_date}<div class="day-name">${getDayName(row.attendance_date)}</div></td>
                     <td>
                         <select data-i="${i}" data-field="status" data-name="${row.name}"
                             class="form-control status-select ${statusClass}">
@@ -228,7 +286,7 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
                         <input type="text" data-i="${i}" data-field="out_time" data-name="${row.name}"
                             value="${row.out_time || ''}" class="form-control time-input" readonly tabindex="-1">
                     </td>
-                    <td class="reason-cell reason-${row.reason_level || ""}" title="${frappe.utils.escape_html((row.absent_reason || "") + (row.reason_policy ? "\nPolicy: " + row.reason_policy : ""))}">${frappe.utils.escape_html(row.absent_reason || "")}${row.reason_policy ? `<div class="reason-policy">Policy: ${frappe.utils.escape_html(row.reason_policy)}</div>` : ""}</td>
+                    <td class="reason-cell reason-${row.reason_level || ""}" title="${frappe.utils.escape_html((row.absent_reason || "") + (row.reason_policy ? "\nPolicy: " + row.reason_policy : ""))}"><div class="reason-text">${frappe.utils.escape_html(row.absent_reason || "")}${row.reason_policy ? ` <span class="reason-policy">Policy: ${frappe.utils.escape_html(row.reason_policy)}</span>` : ""}</div></td>
                 </tr>
             `;
         });
@@ -250,6 +308,7 @@ frappe.pages['attendance_correctio'].on_page_load = function(wrapper) {
         `;
 
         $("#attendance-table").html(`<div class="attendance-table-wrapper">${html}</div>`);
+        fitVisibleRows();
 
         // ✅ .off() prevents duplicate handlers on every Load Data click
         $("#attendance-table").off("change").on("change", "input, select", function() {
@@ -370,11 +429,17 @@ $(`<style>
         color: var(--text-color) !important;
         table-layout: fixed;
         width: 100%;
-        min-width: 1955px;
+        min-width: 1250px;
+        margin-bottom: 0;
+        border-collapse: separate;
+        border-spacing: 0;
+        border-width: 0 !important;
     }
 
     .attendance-table-wrapper {
-        overflow-x: auto;
+        overflow: auto;
+        margin-bottom: 10px;
+        border-bottom: 1px solid var(--border-color);
     }
 
     .attendance-table-wrapper .table td,
@@ -387,20 +452,50 @@ $(`<style>
         white-space: nowrap;
         text-align: center !important;
         vertical-align: middle !important;
-        font-size: 16px !important;
-        padding: 10px 8px !important;
+        font-size: 13px !important;
+        height: 38px;
+        padding: 2px 6px !important;
+        border-width: 0 1px 1px 0 !important;
+        border-style: solid !important;
+    }
+
+    .attendance-table-wrapper .table tr > :first-child {
+        border-left-width: 1px !important;
+    }
+
+    /* header and totals stay in place while the rows scroll */
+    .attendance-table-wrapper .table thead th {
+        position: sticky;
+        top: 0;
+        z-index: 2;
+        border-top-width: 1px !important;
+    }
+
+    .attendance-table-wrapper .table tfoot th {
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
     }
 
     .attendance-table-wrapper .table thead th {
-        font-size: 16px !important;
         font-weight: 700 !important;
     }
 
-    /* slightly larger text for inputs and status */
+    .attendance-table-wrapper .table td.date-cell {
+        line-height: 1.25;
+    }
+    .attendance-table-wrapper .day-name {
+        font-size: 11px;
+        color: var(--text-muted);
+    }
+
+    /* compact inputs and status */
     .attendance-table-wrapper input.form-control,
     .attendance-table-wrapper select.status-select {
-        font-size: 16px !important;
-        height: 36px !important;
+        font-size: 13px !important;
+        height: 28px !important;
+        width: 100% !important;
+        padding: 2px 4px !important;
     }
 
     .attendance-table-wrapper .table tbody tr:nth-child(even) td {
@@ -410,7 +505,9 @@ $(`<style>
     /* Dirty row highlight */
     .attendance-table-wrapper .table tbody tr.row-dirty td {
         background-color: #cce5ff !important;
-        border-left: 3px solid #0056b3 !important;
+    }
+    .attendance-table-wrapper .table tbody tr.row-dirty td:first-child {
+        box-shadow: inset 3px 0 0 #0056b3;
     }
 
     /* Status select colors */
@@ -486,7 +583,6 @@ $(`<style>
         color: var(--text-color) !important;
         border: 1px solid var(--border-color) !important;
         width: 100% !important;
-        padding: 5px 6px !important;
         margin: 0 auto !important;
         display: block !important;
         text-align: center !important;
@@ -513,7 +609,6 @@ $(`<style>
         color: var(--text-color) !important;
         border: 1px solid var(--border-color) !important;
         width: 100% !important;
-        padding: 5px 8px !important;
         margin: 0 auto !important;
         display: block !important;
         text-align: center !important;
@@ -523,17 +618,23 @@ $(`<style>
     .attendance-table-wrapper .table td.reason-cell {
         white-space: normal !important;
         text-align: left !important;
-        font-size: 15px !important;
-        line-height: 1.4;
+        font-size: 11.5px !important;
+        line-height: 15px;
         color: var(--text-muted) !important;
+    }
+    /* two lines at most, so every row keeps the same height (full text on hover) */
+    .attendance-table-wrapper .reason-text {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        overflow: hidden;
     }
     .attendance-table-wrapper .table td.reason-bad  { color: #b02a37 !important; font-weight: 600; }
     .attendance-table-wrapper .table td.reason-warn { color: #9a5b00 !important; }
     .attendance-table-wrapper .table td.reason-info { color: #1f5fa8 !important; }
     .attendance-table-wrapper .table td.reason-ok   { color: #2e7d32 !important; }
     .attendance-table-wrapper .table td.reason-cell .reason-policy {
-        margin-top: 3px;
-        font-size: 13px;
+        font-size: 11px;
         font-weight: 400;
         font-style: italic;
         color: var(--text-muted);
@@ -547,7 +648,6 @@ $(`<style>
     /* Dark theme: row highlight and status colours */
     [data-theme="dark"] .attendance-table-wrapper .table tbody tr.row-dirty td {
         background-color: #1e3a5f !important;
-        border-left-color: #4a90e2 !important;
     }
     [data-theme="dark"] .attendance-table-wrapper .table td.reason-bad  { color: #ff9aa4 !important; }
     [data-theme="dark"] .attendance-table-wrapper .table td.reason-warn { color: #ffd966 !important; }
