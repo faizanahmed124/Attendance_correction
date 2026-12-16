@@ -49,7 +49,7 @@ frappe.pages["attendance-checking-tool"].on_page_load = function (wrapper) {
 		<div id="ac-summary" class="text-muted" style="margin-bottom:8px;"></div>
 		<div style="overflow:auto;"><table class="table table-bordered table-hover" id="ac-table">
 			<thead><tr style="background:var(--control-bg);">
-				<th>${__("Id")}</th><th>${__("Name")}</th><th>${__("Date")}</th>
+				<th id="ac-sort-id" style="cursor:pointer;user-select:none;" title="${__("Sort by Id")}">${__("Id")} <span id="ac-sort-arrow"></span></th><th>${__("Name")}</th><th>${__("Date")}</th>
 				<th>${__("In")}</th><th>${__("Out")}</th><th>${__("Status")}</th>
 				<th>${__("Duty H")}</th><th>${__("OT.H")}</th><th>${__("LDH")}</th>
 				<th style="width:40px;"><input type="checkbox" id="ac-all"></th>
@@ -81,6 +81,14 @@ frappe.pages["attendance-checking-tool"].on_page_load = function (wrapper) {
 		const style = STATUS_STYLE[status];
 		return style ? `<span class="ac-status ac-status-${style[0]}">${esc(__(status))}</span>` : esc(status || "");
 	}
+	// Id column sort: serial (natural, so 2 comes before 10), ascending or descending
+	let id_dir = 1;
+	const id_cmp = new Intl.Collator(undefined, { numeric: true }).compare;
+	function sort_rows() {
+		rows.sort((a, b) => id_dir * id_cmp(a.employee, b.employee) || a.attendance_date.localeCompare(b.attendance_date));
+		$("#ac-sort-arrow", wrapper).text(id_dir === 1 ? "▲" : "▼");
+	}
+	$(wrapper).on("click", "#ac-sort-id", () => { id_dir = -id_dir; render(); });
 	let render_token = 0;
 	const checked_title = (r) => (r.checked ? __("Checked by {0}", [r.checked_by]) : "");
 	function row_html(r, i) {
@@ -93,6 +101,7 @@ frappe.pages["attendance-checking-tool"].on_page_load = function (wrapper) {
 	// Build HTML in big chunks (one innerHTML write each) so large result sets paint quickly
 	function render() {
 		const token = ++render_token;
+		sort_rows();
 		const el = $body[0];
 		el.innerHTML = "";
 		const CHUNK = 500;
