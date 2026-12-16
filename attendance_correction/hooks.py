@@ -199,7 +199,8 @@ scheduler_events = {
 			"attendance_correction.attendance_correction.overrides.leave_encashment_sync.reconcile_draft_encashments"
 		],
 		"*/15 * * * *": [
-			"attendance_correction.attendance_correction.overrides.attendance_duplication.process_open_sessions"
+			"attendance_correction.attendance_correction.overrides.attendance_duplication.process_open_sessions",
+			"attendance_correction.attendance_correction.overrides.link_skipped_logs.link_recent",
 		],
 		"5 0 * * *": [
 			"attendance_correction.attendance_correction.overrides.attendance_duplication.remove_duplicate_attendance"
