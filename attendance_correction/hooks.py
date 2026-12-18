@@ -55,7 +55,10 @@ app_include_js = "attendance_lock.bundle.js"
 
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
-doctype_list_js = {"Employee Checkin": "public/js/employee_checkin_list.js"}
+doctype_list_js = {
+	"Employee Checkin": "public/js/employee_checkin_list.js",
+	"Activity Log": "public/js/activity_log_list.js",
+}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -165,6 +168,7 @@ doc_events = {
 		"on_cancel": _sync,
 	},
 	"Leave Application": {"on_submit": _sync, "on_cancel": _sync},
+	"Activity Log": {"before_insert": "attendance_correction.attendance_correction.security.login_flag.flag_login"},
 	"Employee Checkin": {
 		"after_insert": "attendance_correction.attendance_correction.overrides.attendance_duplication.on_checkin",
 		"on_update": "attendance_correction.attendance_correction.overrides.attendance_duplication.on_checkin",
@@ -176,6 +180,7 @@ doc_events = {
 }
 
 after_migrate = [
+	"attendance_correction.attendance_correction.security.login_flag.ensure_field",
 	"attendance_correction.attendance_correction.overrides.attendance_duplication.after_migrate",
 	# "Payroll User" role for the Duplicate Attendance Tool
 	"attendance_correction.attendance_correction.page.duplicate_attendance_tool.duplicate_attendance_tool.ensure_role",
